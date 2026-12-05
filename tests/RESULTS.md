@@ -256,3 +256,18 @@ Real files made with openpyxl (and two CSVs), converted in a real browser, PDF p
 | Arabic .csv (UTF-8 with BOM) | 1 page, right-to-left table, Arabic correct |
 
 Not covered: cell colors, merged cells, charts, very large sheets (limit 400 pages), real phone.
+
+
+## Word to Markdown (ff-2026-12-05-7)
+
+Four real .docx files (python-docx and LibreOffice, English and Arabic), converted in a real browser, the .md files read.
+
+| File | Result |
+|---|---|
+| English (python-docx): H1/H2, bold, italic, bold-italic, link with parentheses, `2*3`, `a_b_c`, `# text`, bullets, numbered list, table with a `|` cell | all correct; special characters escaped; link URL parentheses encoded; table with header row and empty cell kept |
+| Arabic, RTL (python-docx): headings, bold, italic, English word inside, link, lists, bidi table | all correct, Arabic intact, bold and italic kept, table cells in file order |
+| English (LibreOffice): 3-level nested bullets, nested numbered list, table with bold cell | nesting correct (2-space indent for bullets, 3 for numbers), bold inside the cell kept |
+| Arabic (LibreOffice): bold and italic only marked as complex-script | fixed by mirroring w:bCs/w:iCs; marks now kept; nested bullets correct |
+| Word file with an image | marker `image omitted` in the text and a note in the result |
+
+Known: python-docx style-based "List Bullet 2" has no nesting level in the file, so it comes out flat (the file has no level to read). Not tested with a very large or heavily formatted real-world document.
