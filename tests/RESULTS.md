@@ -271,3 +271,18 @@ Four real .docx files (python-docx and LibreOffice, English and Arabic), convert
 | Word file with an image | marker `image omitted` in the text and a note in the result |
 
 Known: python-docx style-based "List Bullet 2" has no nesting level in the file, so it comes out flat (the file has no level to read). Not tested with a very large or heavily formatted real-world document.
+
+
+## HTML to PDF (ff-2026-12-05-8)
+
+Real .html files converted in a real browser, the PDF pages rendered and looked at.
+
+| File | Result |
+|---|---|
+| Arabic page (`dir=rtl`, page background, card, colored table header, bold/italic, English word inside, nested list, a script that tries to replace the body, an external image) | 1 page, RTL, layout and colors kept, Arabic correct, table columns in RTL order, the script did not run, note shows 1 external image not loaded and 1 script ignored, the image shows as `[الشعار]` |
+| Arabic page without any `dir` (18 sections) | 4 pages, detected as RTL, headings and paragraphs right-aligned, pages break between paragraphs |
+| English article (serif, max-width 640, 25 sections) | 6 pages, headings kept with their paragraph, no text cut at page edges |
+| Wide table (15 columns) | 1 page, scaled to 68% to fit, all columns visible |
+| Empty body | refused with a bilingual message |
+
+Not covered: JavaScript-built pages, print CSS, web fonts, very long pages (limit 150 pages), real phone.
