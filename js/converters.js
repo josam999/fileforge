@@ -1803,6 +1803,19 @@
   /* ---------- OCR: scanned PDFs and images (tesseract.js, lazy) ---------- */
   var MSG_CANCEL = 'تم إلغاء OCR ولم يُحفظ ناتج. / OCR was cancelled; nothing was saved.';
   var MSG_OCR_EMPTY = 'لم يتعرف OCR على أي نص في هذا الملف. جرّب صورة أوضح أو دقة أعلى. / OCR found no text in this file. Try a sharper scan or a higher resolution.';
+  var MSG_OCR_TIMEOUT = 'توقف محرك قراءة النص (OCR) عن الاستجابة. أعد المحاولة، أو استخدم ملفًا أصغر أو أوضح. / The OCR engine stopped responding. Try again, or use a smaller or clearer file.';
+  function withTimeout(pr, ms, code, msg) {
+    return new Promise(function (res, rej) {
+      var settled = false;
+      var t = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        rej(codedError(msg, code));
+      }, ms);
+      pr.then(function (v) { if (settled) return; settled = true; clearTimeout(t); res(v); },
+              function (e) { if (settled) return; settled = true; clearTimeout(t); rej(e); });
+    });
+  }
   function loadTesseract() { return loadScript('vendor/tesseract/tesseract.min.js'); }
 
   function ocrWorker(langs, logger) {
@@ -1878,14 +1891,14 @@
 
     var run = Promise.resolve().then(function () {
       check();
-      return ocrWorker(langs, logger);
+      return withTimeout(ocrWorker(langs, logger), 90000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT);
     }).then(function (w) {
       worker = w;
       check();
       if (!isPdf) {
         total = 1;
         return ocrCanvasFromImage(file, maxDim).then(function (c) {
-          return w.recognize(c).then(function (r) {
+          return withTimeout(w.recognize(c), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
             c.width = 0; c.height = 0;
             if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
             return [r.data.text || ''];
@@ -1900,7 +1913,7 @@
           chain = chain.then(function () {
             check();
             return ocrCanvasFromPage(pdf, n, maxDim).then(function (c) {
-              return w.recognize(c).then(function (r) {
+              return withTimeout(w.recognize(c), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
                 c.width = 0; c.height = 0;
                 done = n;
                 var t = (r.data.text || '').replace(/\f/g, '\n').trim();
@@ -2615,11 +2628,12 @@
       return r[0].protect(new Uint8Array(r[1]), {
         userPassword: pw,
         ownerPassword: String(o.ownerPassword || pw),
-        permissions: typeof o.permissions === 'number' ? o.permissions : -1065
+        permissions: typeof o.permissions === 'number' ? o.permissions : -1065,
+        aes256: o.level !== 'rc4'
       });
     }).then(function (bytes) {
       var blob = blobOf(bytes, 'application/pdf');
-      return { blob: blob, name: base(file.name) + '-locked.pdf', note: 'pdf-locked', after: blob.size, before: file.size };
+      return { blob: blob, name: base(file.name) + '-locked.pdf', note: o.level === 'rc4' ? 'pdf-locked-rc4' : 'pdf-locked', level: o.level === 'rc4' ? 'rc4' : 'aes256', after: blob.size, before: file.size };
     });
   }
 
