@@ -194,3 +194,17 @@ Still open: real phone, Safari and Firefox untested; the 277-page book has not b
 | Out of range | item pointing past the last page | bilingual BAD_RANGE error |
 
 Thumbnails are lazy: an IntersectionObserver queues one page at a time, renders at 240 px, stores a small JPEG data URL and frees the canvas. Not measured on the 277-page book. Drag reorder is a mouse gesture; touch uses the arrow buttons. Real phone, Safari and Firefox still untested.
+
+
+## PWA and offline
+
+| Test | How | Result |
+|---|---|---|
+| Service worker installs | local server, first load | cache `fileforge-ff-2026-12-05-1` created, 18 shell entries, page controlled on the next load |
+| Offline reload | browser set offline, reload | Arabic page rendered, 5 tool tabs, `FF.tools` present |
+| Offline conversion | browser offline | images to PDF -> 1 page (4.4 KB); merge -> 2 pages (4.1 KB) using the cached pdf-lib; no console errors |
+| Deploy propagation | cache version bumped to `-2`, `registration.update()` | only the new cache existed afterwards (old deleted), new worker active, new build served on reload |
+| Cache contents | after use | 25 entries, all app shell, vendor libraries, fonts and icons; nothing of the user's |
+| Live site | after deploy | index.html, sw.js, manifest, app.js and 3 icons hash-identical to local; manifest served as `application/manifest+json`; worker registers and precaches on the live site |
+
+Not covered: installing on a real Android or iPhone, and offline OCR (the engine is not precached).
