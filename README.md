@@ -18,6 +18,21 @@ Live: https://josam999.github.io/fileforge/
 
 No video and no audio.
 
+## PDF tools / أدوات PDF
+
+Four tools that work on PDFs directly, in a separate section of the page:
+
+| Tool | What it does |
+|---|---|
+| صور إلى PDF / Images to PDF | Pick several images, see the order they will appear, reorder or remove them, choose image quality, get one PDF. One image per page. |
+| دمج PDF / Merge | Add several PDFs, put them in the order you want, get one file. Text from normal PDFs stays selectable. |
+| تقسيم PDF / Split | Type page ranges (1-3,5,8) or take one file per page. More than one output arrives as a ZIP. |
+| ضغط PDF / Compress | Redraws the pages as images at a chosen quality (30-90). Always shows the size before and after. |
+
+Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
+
+Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by the browser's PDF renderer and redrawn page by page, because the PDF writer library copies encrypted bytes without decrypting them and would produce blank pages. Those pages arrive as images, so their text is not selectable; the result row says so.
+
 ## Known limits (stated plainly in the UI too)
 
 - Arabic PDF text: plain Arabic comes out in the right order with connected letters. Lines mixing Arabic with English, digits and punctuation can still be wrong. Layout, tables and images are not kept in PDF to Word/TXT.
@@ -25,6 +40,8 @@ No video and no audio.
 - OCR (tesseract.js, Arabic + English): roughly 2-10 seconds per page on a phone, so a 277-page book takes a long time. It runs page by page with a progress bar, a cancel button and no memory growth (measured: 2-9 MB heap over 19 pages of a 277-page file). Arabic OCR is imperfect: body text is usable, but headings, names and Arabic-Indic numbers can come out wrong, so the text needs a human check. The engine (about 13 MB of WASM and language data) is downloaded only the first time someone uses OCR.
 - Word to PDF: pages are rendered as images, so the text in the PDF is not selectable. Arabic renders correctly because the browser draws it.
 - Raster to SVG embeds the bitmap in an SVG. It does not trace vectors.
+- Compress always redraws pages as images: text stops being selectable, and small text PDFs get bigger. Merge and split of an encrypted PDF also turn its pages into images.
+- A 277-page book takes minutes to merge or compress on a phone, because every page is rendered one at a time.
 - Large files can be slow on a weak phone. Everything loads lazily, so only the library for the chosen conversion is downloaded.
 
 
@@ -46,6 +63,6 @@ Open http://localhost:8000. There is no build step.
 
 ## Third-party code (vendor/)
 
-pdf.js 3.11.174 (Apache-2.0; the worker has a small patch so the Arabic lam-alef ligature is not reversed), mammoth 1.x (BSD-2), SheetJS community edition 0.18.5 (Apache-2.0), fflate (MIT), marked (MIT), tesseract.js 6.0.1 and tesseract.js-core 6.1.2 (Apache-2.0), Tesseract language data `ara` and `eng` from tessdata_fast (Apache-2.0). Font: Tajawal (OFL).
+pdf-lib (MIT), pdf.js 3.11.174 (Apache-2.0; the worker has a small patch so the Arabic lam-alef ligature is not reversed), mammoth 1.x (BSD-2), SheetJS community edition 0.18.5 (Apache-2.0), fflate (MIT), marked (MIT), tesseract.js 6.0.1 and tesseract.js-core 6.1.2 (Apache-2.0), Tesseract language data `ara` and `eng` from tessdata_fast (Apache-2.0). Font: Tajawal (OFL).
 
 MIT licensed.
