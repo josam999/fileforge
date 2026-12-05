@@ -16,6 +16,10 @@ Live: https://josam999.github.io/fileforge/
 | PNG / JPG / WEBP / BMP / SVG | PNG, JPG, WEBP, BMP, SVG, with quality and size controls (same format = compress) |
 | PNG / JPG / WEBP / BMP | OCR to TXT or Word (Arabic + English) |
 | TXT / Markdown / HTML / JSON / CSV | any of the other four text formats |
+| TXT | PDF |
+| PowerPoint (.pptx) | PDF (one page per slide, the slide's own size) |
+| TIFF (.tif/.tiff), single or multi-page | PDF, PNG, JPG (multi-page images arrive as a ZIP) |
+| OpenDocument Text (.odt) and Rich Text (.rtf) | PDF, TXT |
 
 No video and no audio.
 
@@ -29,6 +33,10 @@ Five tools that work on PDFs directly, in a separate section of the page:
 | دمج PDF / Merge | Add several PDFs, put them in the order you want, get one file. Text from normal PDFs stays selectable. |
 | تقسيم PDF / Split | Type page ranges (1-3,5,8) or take one file per page. More than one output arrives as a ZIP. |
 | ضغط PDF / Compress | Redraws the pages as images at a chosen quality (30-90). Always shows the size before and after. |
+| حماية بكلمة سر / Password protect | Type a password; the new PDF asks for it when opened. Real encryption, done in the browser. |
+| إزالة كلمة السر / Remove password | Type the password you already know and get an unlocked copy. |
+| ترقيم الصفحات / Page numbers | Numbers on every page, top or bottom, left, centre or right, with a starting number, three styles, and Arabic-Indic digits if wanted. |
+| علامة مائية / Watermark | Your text drawn diagonally across every page, with adjustable opacity and size. |
 | ترتيب الصفحات / Organize pages | See every page as a thumbnail, delete it, rotate it 90 degrees either way, or drag it to a new position, then download the new PDF. Thumbnails are drawn only as they scroll into view. |
 
 Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
@@ -96,3 +104,50 @@ Headings, bold, italic, bold-italic, lists (nested, bullet and numbered), links 
 An uploaded .html file is rendered by the browser itself (nothing is uploaded) and cut into A4 pages. The file's own CSS is used (colors, backgrounds, tables, lists, borders, flex and grid as the browser supports them). Pages break between paragraphs, rows and list items, and a heading stays with the paragraph after it. Content wider than the page is scaled down to fit. Arabic is right-to-left (taken from `dir`, or detected from the text when the file has none) and each paragraph gets its own direction. Scripts are never run and are reported. The pages are images, so the text is not selectable.
 
 What does not carry over: external images, stylesheets and web fonts (the file is not allowed to fetch other sites, so they are counted in the result note and an image shows as its alt text in brackets), anything the page builds with JavaScript, print-only CSS (`@media print` is ignored), `page-break-*` rules, fixed or sticky positioning, viewport units, and forms. Fonts are the system fonts of the device.
+
+
+## PowerPoint to PDF
+
+Read straight from the .pptx file (it is a ZIP of XML): slide order from the presentation part, the real slide size from `p:sldSz` (a 16:9 deck stays 16:9, a 4:3 deck stays 4:3, never forced to A4), then for each slide the shapes, pictures, tables and charts in their real positions.
+
+Carried over: text boxes and placeholders with their geometry taken from the slide, then the layout, then the master (so placeholders with no position of their own still land where PowerPoint puts them); font size, bold, italic, underline, colour including theme tints; paragraph alignment and right-to-left paragraphs; bullets (from the paragraph, the layout list style, or the master's body style); solid fills and outlines on rectangles, rounded rectangles, ellipses and lines; pictures (JPEG, PNG, GIF, WebP, SVG); tables with column widths, header rows and right-to-left column order; and bar, column, line, area and pie charts, which are redrawn from the chart's own cached numbers.
+
+Not carried over, and named in the result note: SmartArt and diagrams, embedded video and audio, animations and transitions, speaker notes, 3-D and gradient fills, shadows, word art, and unusual shape types. Charts are redrawn simply: the values and categories are right, the styling is not PowerPoint's. Slides are drawn as images, so the text in the PDF cannot be selected, and the fonts are the device's fonts, so spacing can differ slightly from PowerPoint.
+
+## Password protect and remove
+
+Protecting writes a real encrypted PDF using the PDF Standard Security Handler (RC4 128-bit, revision 3), the scheme most PDF writers still produce. The file asks for the password in any reader; without it the pages cannot be read. The password is never stored or sent anywhere, and the page says so: whoever loses it cannot open the file.
+
+Removing a password works only when you know it. The site never guesses, never tries a list of common passwords and never brute-forces: a document whose password is unknown cannot be opened here, and the page says that plainly. It reads RC4 (40 and 128-bit), AES-128 (revision 4) and AES-256 (revisions 5 and 6), and writes a genuinely unencrypted file: the text stays text, the Arabic stays intact and nothing is redrawn as an image.
+
+## Page numbers and watermark
+
+Both are drawn on the real pages with a small canvas-rendered stamp, which is why Arabic works: the browser shapes the text and picks the font, instead of a PDF base font that has no Arabic in it.
+
+Page numbers sit in the margin at the chosen corner or centre, 16 points in from the edge, so they do not sit on top of the text. Three styles (1, 1 / 10, - 1 -), any starting number, and Arabic-Indic digits (١، ٢، ٣) if you tick the box. The watermark is your text, drawn diagonally across the middle of every page in a light colour, with an opacity slider (5-60%) and a size slider (24-96); a long Arabic string shrinks to fit the page instead of running off it.
+
+## TIFF, ODT and RTF
+
+Browsers cannot open a TIFF in an image tag, so the file is read here instead: the strips, their compression and their colour layout are read from the TIFF itself and handed to the PDF renderer the browser already has. That covers what scanners and image editors actually write: uncompressed, LZW, PackBits, Deflate, CCITT G3 and CCITT G4 (the fax compression most scanned documents use), 1-bit, 8-bit grey, 16-bit grey, RGB, palette, and multi-page files. A multi-page TIFF becomes a multi-page PDF, or one image per page in a ZIP.
+
+ODT is read from `content.xml` inside the file: headings, paragraphs, bold and italic from the automatic styles, lists, tables with column spans and links, then rendered through the same path as HTML to PDF. RTF is read with its own parser: character escapes including `\uN` and code-page bytes (Arabic comes through correctly), bold, italic, underline, paragraph and line breaks, and the font, colour and style tables are skipped rather than printed. Both also give a clean TXT.
+
+## Performance on a weak phone (measured, throttled)
+
+Measured with the CPU throttled 6x and the network at 400 kbps with 400 ms latency, which is roughly a low-end Android on a weak connection:
+
+| Case | Time |
+|---|---|
+| First load of the page (14 requests, 308 KB total) | 9.8 s |
+| Word to PDF (Arabic, 1 page) | 0.98 s |
+| Excel to PDF (Arabic, 1 sheet) | 1.0 s |
+| PowerPoint to PDF (3 slides with a chart) | 0.5 s |
+| TIFF (G4 scan) to PDF | 0.63 s |
+| PNG to JPG | 0.07 s |
+| ODT to TXT | 0.04 s |
+| RTF to TXT | 0.03 s |
+| Image OCR to TXT (engine included) | 2.2 s |
+| 12 images to one PDF | 0.08 s |
+| The same Word file to PDF six times in a row | 0.15-0.23 s each, same size every time |
+
+The first load is the slowest part, and most of those 9.8 seconds is the 400 ms latency multiplied by 14 requests. The libraries are loaded lazily, so opening the page does not pull the PDF renderer, the spreadsheet reader or the OCR engine; each comes down the first time a conversion needs it.
