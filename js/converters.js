@@ -221,6 +221,9 @@
   var MSG_BADXLS = 'هذا الملف ليس جدول Excel صالحًا (تالف أو امتداده خاطئ). جرّب فتحه في Excel أو استخدم الملف الأصلي. / This file is not a valid Excel workbook (damaged, or the extension is wrong). Try opening it in Excel, or use the original file.';
   var MSG_EMPTY = 'الملف فارغ (0 بايت) ولا يوجد ما يمكن تحويله. / The file is empty (0 bytes), so there is nothing to convert.';
   var MSG_EMPTY_TEXT = 'لا يوجد نص داخل هذا الملف، فلا شيء لتحويله. / There is no text in this file, so there is nothing to convert.';
+  var MSG_BADIMAGE = 'تعذر قراءة هذه الصورة (تالفة أو ليست صورة). جرّب صورة أخرى. / This image could not be read (damaged, or not an image). Try another file.';
+  var MSG_NOFILES = 'لم تختر أي ملف. / No files selected.';
+  var MSG_NEED2 = 'الدمج يحتاج ملفين PDF على الأقل. / Merging needs at least two PDF files.';
   var URLISH = /(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|info|co|io|me|ly|app|blog|site|xyz)\b)/i;
   function normLine(t) { return t.replace(/[\s\d\u0660-\u0669]+/g, '').toLowerCase(); }
   function checkExtractable(r) {
@@ -385,7 +388,6 @@
     function push(x) { var b = typeof x === 'string' ? u8(x) : x; chunks.push(b); len += b.length; }
     function obj(n, content) { offsets[n] = len; push(n + ' 0 obj\n'); push(content); push('\nendobj\n'); }
     push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
-    var W = 595.28, H = 841.89;
     var n = pages.length;
     var kids = [];
     for (var i = 0; i < n; i++) kids.push((3 + i * 3) + ' 0 R');
@@ -393,6 +395,7 @@
     obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>');
     pages.forEach(function (pg, i) {
       var pn = 3 + i * 3, cn = pn + 1, im = pn + 2;
+      var W = pg.pw || 595.28, H = pg.ph || 841.89;
       obj(pn, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + cn + ' 0 R >>');
       var cs = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /Im0 Do Q';
       obj(cn, '<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream');
@@ -1019,8 +1022,248 @@
     });
   }
 
-  /* ---------- registry ---------- */
-  // key: input extension -> [{to, label, fn}]. Only conversions listed here appear in the UI.
+
+  /* ---------- PDF tools: images to PDF, merge, split, compress ---------- */
+  var MSG_BADRANGE = 'نطاق الصفحات غير صحيح. اكتب أرقام الصفحات بهذا الشكل: 1-3,5,8 (الملف فيه NUM صفحة). / Invalid page range. Write page numbers like 1-3,5,8 (the file has NUM pages).';
+
+  function loadPdfLib() {
+    return loadScript('vendor/pdf-lib.min.js').then(function () { return global.PDFLib; });
+  }
+  function pdfLibFail(e) {
+    if (e && e.code) return e;
+    if (e && /encrypt|password/i.test(String(e.message || ''))) return codedError(MSG_PW, 'PDF_LOCKED');
+    return codedError(MSG_BADPDF, 'PDF_INVALID');
+  }
+  function loadPdfDoc(PDFLib, file) {
+    return readBuf(file).then(function (ab) {
+      return PDFLib.PDFDocument.load(ab, { ignoreEncryption: true });
+    }).catch(pdfLibFail);
+  }
+
+  function imageToCanvas(file, maxDim) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var longest = Math.max(img.naturalWidth, img.naturalHeight) || 1;
+        var scale = Math.min(1, (maxDim || 2400) / longest);
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(codedError(MSG_BADIMAGE, 'IMAGE_INVALID')); };
+      img.src = url;
+    });
+  }
+
+  function imagesToPdf(files, o) {
+    o = o || {};
+    var q = (o.quality || 85) / 100, pages = [], chain = Promise.resolve();
+    if (!files || !files.length) return Promise.reject(codedError(MSG_NOFILES, 'NO_FILES'));
+    files.forEach(function (f, i) {
+      chain = chain.then(function () {
+        return imageToCanvas(f, o.maxDim || 2400).then(function (c) {
+          return canvasBlob(c, 'image/jpeg', q).then(function (b) {
+            return b.arrayBuffer().then(function (ab) {
+              pages.push({ data: new Uint8Array(ab), w: c.width, h: c.height, pw: c.width * 0.75, ph: c.height * 0.75 });
+              c.width = 0; c.height = 0;
+              if (o.onProgress) o.onProgress((i + 1) / files.length);
+            });
+          });
+        });
+      });
+    });
+    return chain.then(function () {
+      var blob = buildPdfFromJpegs(pages);
+      return { blob: blob, name: (o.name || 'images') + '.pdf', pages: pages.length };
+    });
+  }
+
+  function rasterPages(file, o) {
+    o = o || {};
+    var q = (o.quality || 85) / 100, maxDim = o.maxDim || 1600;
+    return openPdf(file).then(function (pdf) {
+      var nums = (o.pages && o.pages.length) ? o.pages : (function () {
+        var a = []; for (var i = 1; i <= pdf.numPages; i++) a.push(i); return a;
+      })();
+      var pages = [], chain = Promise.resolve();
+      nums.forEach(function (num, k) {
+        chain = chain.then(function () {
+          return pdf.getPage(num).then(function (page) {
+            var v0 = page.getViewport({ scale: 1 });
+            var longest = Math.max(v0.width, v0.height) || 1;
+            var scale = Math.min(2, Math.max(0.5, maxDim / longest));
+            var vp = page.getViewport({ scale: scale });
+            var c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(vp.width));
+            c.height = Math.max(1, Math.round(vp.height));
+            var ctx = c.getContext('2d');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+            return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+              return canvasBlob(c, 'image/jpeg', q).then(function (b) {
+                return b.arrayBuffer().then(function (ab) {
+                  var pg = { data: new Uint8Array(ab), w: c.width, h: c.height, pw: v0.width, ph: v0.height };
+                  c.width = 0; c.height = 0;
+                  if (o.each) {
+                    return o.each(pg).then(function () {
+                      pg.data = null;
+                      if (o.onProgress) o.onProgress((k + 1) / nums.length);
+                    });
+                  }
+                  pages.push(pg);
+                  if (o.onProgress) o.onProgress((k + 1) / nums.length);
+                });
+              });
+            });
+          });
+        });
+      });
+      return chain.then(function () { return pages; });
+    });
+  }
+
+  /* pdf-lib copies the bytes of an encrypted PDF without decrypting them, which
+     gives blank pages, so encrypted files are redrawn page by page with pdf.js. */
+  function mergePdfs(files, o) {
+    o = o || {};
+    if (!files || files.length < 2) return Promise.reject(codedError(MSG_NEED2, 'NEED_TWO'));
+    var rasterized = false;
+    return loadPdfLib().then(function (PDFLib) {
+      return PDFLib.PDFDocument.create().then(function (out) {
+        var chain = Promise.resolve();
+        files.forEach(function (f, i) {
+          chain = chain.then(function () {
+            return loadPdfDoc(PDFLib, f).then(function (src) {
+              if (!src.isEncrypted) {
+                return out.copyPages(src, src.getPageIndices()).then(function (pages) {
+                  pages.forEach(function (p) { out.addPage(p); });
+                });
+              }
+              rasterized = true;
+              return rasterPages(f, {
+                quality: 85, maxDim: 1600,
+                each: function (pg) {
+                  return out.embedJpg(pg.data).then(function (img) {
+                    out.addPage([pg.pw, pg.ph]).drawImage(img, { x: 0, y: 0, width: pg.pw, height: pg.ph });
+                  });
+                }
+              });
+            }).then(function () { if (o.onProgress) o.onProgress((i + 1) / files.length); });
+          });
+        });
+        return chain.then(function () { return out.save(); }).then(function (bytes) {
+          var r = { blob: new Blob([bytes], { type: 'application/pdf' }), name: (o.name || 'merged') + '.pdf', pages: out.getPageCount() };
+          if (rasterized) r.note = 'enc-raster';
+          return r;
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+  function badRange(max) { return codedError(MSG_BADRANGE.replace(/NUM/g, String(max)), 'BAD_RANGE'); }
+
+  function parseRanges(str, max) {
+    var out = [], parts = String(str || '').split(/[,،\s]+/).filter(Boolean);
+    if (!parts.length) throw codedError(MSG_BADRANGE.replace('NUM', max), 'BAD_RANGE');
+    parts.forEach(function (part) {
+      var m = /^(\d+)\s*[-–]\s*(\d+)$/.exec(part);
+      if (m) {
+        var a = +m[1], b = +m[2];
+        if (a > b) { var t = a; a = b; b = t; }
+        if (a > max) throw badRange(max);
+        if (b > max) b = max;
+        for (var i = a; i <= b; i++) out.push(i);
+      } else if (/^\d+$/.test(part)) {
+        var v = +part;
+        if (v < 1 || v > max) throw badRange(max);
+        out.push(v);
+      } else {
+        throw badRange(max);
+      }
+    });
+    if (!out.length) throw badRange(max);
+    return out;
+  }
+
+  function splitPdf(file, o) {
+    o = o || {};
+    return loadPdfLib().then(function (PDFLib) {
+      return loadPdfDoc(PDFLib, file).then(function (src) {
+        var n = src.getPageCount();
+        if (!n) throw codedError(MSG_BADPDF, 'PDF_INVALID');
+        var idx = o.perPage ? (function () { var a = []; for (var p = 0; p < n; p++) a.push(p); return a; })()
+          : parseRanges(o.ranges, n).map(function (x) { return x - 1; });
+
+        if (src.isEncrypted && o.perPage) {
+          var chain3 = Promise.resolve(), parts = [];
+          return rasterPages(file, {
+            quality: 85, maxDim: 1600, pages: idx.map(function (i) { return i + 1; }), onProgress: o.onProgress,
+            each: function (pg) {
+              return buildPdfFromJpegs([pg]).arrayBuffer().then(function (ab) {
+                parts.push({ name: base(file.name) + '-' + (parts.length + 1) + '.pdf', data: new Uint8Array(ab) });
+              });
+            }
+          }).then(function () {
+            if (parts.length === 1) return { blob: new Blob([parts[0].data], { type: 'application/pdf' }), name: parts[0].name, pages: 1, note: 'enc-raster' };
+            return zipFiles(parts).then(function (z) {
+              return { blob: z, name: base(file.name) + '-pages.zip', note: 'zip-pages', pages: parts.length, enc: true };
+            });
+          });
+        }
+
+        if (src.isEncrypted) {
+          return rasterPages(file, { quality: 85, maxDim: 1600, pages: idx.map(function (i) { return i + 1; }) }).then(function (rps) {
+            var blob = buildPdfFromJpegs(rps);
+            return { blob: blob, name: base(file.name) + '-split.pdf', pages: rps.length, note: 'enc-raster' };
+          });
+        }
+
+        if (o.perPage) {
+          var chain2 = Promise.resolve(), out = [];
+          idx.forEach(function (p) {
+            chain2 = chain2.then(function () {
+              return PDFLib.PDFDocument.create().then(function (doc) {
+                return doc.copyPages(src, [p]).then(function (pp) {
+                  pp.forEach(function (x) { doc.addPage(x); });
+                  return doc.save().then(function (bytes) {
+                    out.push({ name: base(file.name) + '-' + (p + 1) + '.pdf', data: new Uint8Array(bytes) });
+                    if (o.onProgress) o.onProgress(out.length / idx.length);
+                  });
+                });
+              });
+            });
+          });
+          return chain2.then(function () {
+            if (out.length === 1) return { blob: new Blob([out[0].data], { type: 'application/pdf' }), name: out[0].name, pages: 1 };
+            return zipFiles(out).then(function (z) {
+              return { blob: z, name: base(file.name) + '-pages.zip', note: 'zip-pages', pages: out.length };
+            });
+          });
+        }
+
+        return PDFLib.PDFDocument.create().then(function (doc) {
+          return doc.copyPages(src, idx).then(function (pp) {
+            pp.forEach(function (x) { doc.addPage(x); });
+            return doc.save();
+          });
+        }).then(function (bytes) {
+          return { blob: new Blob([bytes], { type: 'application/pdf' }), name: base(file.name) + '-split.pdf', pages: idx.length };
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function compressPdf(file, o) {
+    o = o || {};
+    return rasterPages(file, { quality: o.quality || 70, maxDim: o.maxDim || 1600, onProgress: o.onProgress }).then(function (pages) {
+      var blob = buildPdfFromJpegs(pages);
+      return { blob: blob, name: base(file.name) + '-compressed.pdf', note: 'pdf-raster', before: file.size, after: blob.size, pages: pages.length };
+    });
+  }
   var R = {};
   function add(from, to, label, fn) { (R[from] = R[from] || []).push({ to: to, label: label, fn: fn }); }
 
@@ -1076,6 +1319,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    _internal: { checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx }
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf },
+    _internal: { checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
