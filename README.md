@@ -10,7 +10,7 @@ Live: https://josam999.github.io/fileforge/
 | From | To |
 |---|---|
 | PDF | TXT, Word (.docx), Excel (.xlsx, tables only), PNG, JPG (one image per page, zipped), OCR to TXT or Word |
-| Word (.docx) | PDF, TXT, HTML |
+| Word (.docx) | PDF, TXT, HTML, Markdown |
 | Excel (.xlsx/.xls) and CSV | PDF (table, header repeated on every page), CSV, JSON |
 | Excel (.xlsx, .xls) | CSV, JSON (one CSV per sheet, zipped) |
 | PNG / JPG / WEBP / BMP / SVG | PNG, JPG, WEBP, BMP, SVG, with quality and size controls (same format = compress) |
@@ -83,3 +83,8 @@ MIT licensed.
 ## Excel / CSV to PDF
 
 Every sheet becomes a clean table: header row repeated on each page, columns sized to the content, long text wrapped, A4 portrait or landscape (and a smaller font down to 6 pt) chosen so nothing is cut off. Arabic tables (detected from the text) are laid out right-to-left with the first column on the right. Dates and numbers print as formatted in the file. The pages are images (same as Word to PDF), so text in the PDF cannot be selected. Cell colors, fonts, merged cells and charts are not carried over. Over 400 pages is refused, and a table too wide for any page size is refused with a message.
+
+
+## Word to Markdown
+
+Headings, bold, italic, bold-italic, lists (nested, bullet and numbered), links and tables become Markdown. Special characters in the text are escaped so they are not read as Markdown. Arabic text is kept as is, including Arabic bold and italic (Word marks those as complex-script formatting, which is handled). Markdown has no text direction, so right-to-left paragraphs are not marked: the text is in logical order and a Markdown viewer shows it RTL by itself when the text is Arabic. Tables keep the cell order of the file (a right-to-left Word table has its first cell on the right in Word and first in the Markdown row). Not carried over: images (replaced by a visible `image omitted` marker and counted in the result note), colors, fonts, underline, footnotes layout, merged cells (the text stays in the first cell), tables inside tables, and text boxes.
