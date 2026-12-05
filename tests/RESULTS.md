@@ -48,6 +48,29 @@ Errors seen in the same sample: `الضغوط` -> `الضفوط`, `الزهرة`
 
 The generated OCR .docx opened in LibreOffice (converted to TXT and PDF) with the Arabic intact.
 
+
+## QA sweep (2026-12-05, third run)
+
+101 conversions ran across 33 real files (Arabic and English PDFs, PDFs with tables and images, .docx with RTL and tables, 2- and 3-sheet workbooks with Arabic and dates, CSVs with quoted commas and newlines, Markdown with tables and links, images in every direction, transparent PNG, a 6000x4000 photo, SVG). All 101 succeeded except the deliberate error cases.
+
+Bugs found and fixed in this run:
+
+| # | What was broken | Fix | Re-tested |
+|---|---|---|---|
+| 1 | A corrupted PDF, or a non-PDF renamed to .pdf, showed the raw pdf.js text "Invalid PDF structure." in English only | bilingual message for invalid/corrupt PDFs | corrupt.pdf and a PNG renamed to .pdf, both now show the message |
+| 2 | A damaged .docx or .xlsx showed raw library errors | bilingual messages for invalid Word/Excel files | ar-chrome.pdf renamed to .bad.docx, photo.png renamed to .bad.xlsx |
+| 3 | 0-byte files converted silently into empty or pointless outputs (empty .md, `{"lines":[]}`) | refused with "the file is empty"; whitespace-only text files too | empty.txt across md/html/json/csv |
+| 4 | .docx to TXT put every table cell in its own paragraph with blank lines | table rows come out tab-separated, one row per line | ar-table.docx > txt |
+| 5 | HTML/Markdown to TXT had the same table problem | same fix in htmlToText | ar-table.html > txt, md-full.md > txt |
+| 6 | Bilingual error text was one RTL paragraph, so the English half ended with a leading period (".or use the original file") | error text split into an RTL block and an LTR block | screenshots of corrupt.pdf and empty.txt rows |
+| 7 | OCR on a photo with no text returned noise as if it were text | average confidence is checked; below 50 the result carries a low-confidence warning | photo.png > OCR shows the warning, en-page-1.png does not |
+
+UI paths checked and passing: file picker with 3 files, drag and drop, remove one row, clear list, convert all, download all as ZIP (3 files with the right names inside), language toggle keeps the list, converting the same file twice, two jobs at once, reloading the page mid-OCR job leaves a clean empty state, 320 px and 390 px with no horizontal overflow, tab order (brand, language, drop zone, quality).
+
+OCR checks: a normal Arabic page, a 3-degree skewed Arabic page (still readable), an English page, cancel at page 5 of 8 (partial file kept), and restarting the same job after cancelling (finishes). The OCR .docx opens in LibreOffice.
+
+Still open / not fixed: a real phone is untested, Safari and Firefox are untested, CSV output has no trailing newline on the last row, Markdown to TXT drops link URLs (text only, by design), and OCR on photos with no text still writes a file (flagged, not blocked).
+
 ## Not tested
 
 Real phones, Safari and Firefox (WEBP encoding does not work in Safari and the tool says so), .doc (old Word) files, PDFs whose fonts have no Unicode map (the message exists, no sample file was found to trigger it), OCR on an English-only photo.
