@@ -42,7 +42,8 @@
   }
   function normAr(s) {
     // Turns Arabic presentation forms back into normal letters.
-    return AR.test(s) ? s.normalize('NFKC') : s;
+    // pdf.js reverses the 3-letter lam-lam-ha ligature of the word Allah (shows as alef+ha+lam+lam)
+    return AR.test(s) ? s.normalize('NFKC').replace(/\u0627\u0647\u0644\u0644/g, '\u0627\u0644\u0644\u0647') : s;
   }
   function codedError(msg, code) { var e = new Error(msg); e.code = code; return e; }
   function esc(s) {
@@ -89,12 +90,223 @@
     return mctx.measureText(str).width;
   }
   // Returns [{text, rtl, gap}] paragraphs/lines for one page.
-  function pageLines(page) {
-    return page.getTextContent().then(function (tc) {
+  function pageLines(page, opt) {
+    var fontP = (opt && opt.style && page.getOperatorList) ? page.getOperatorList().catch(function () {}) : Promise.resolve();
+    return fontP.then(function () { return page.getTextContent(); }).then(function (tc) {
+      var pw = (page.view && page.view[2] - page.view[0]) || 595;
+      var fcache = {};
+      function isBold(fn) {
+        if (fn in fcache) return fcache[fn];
+        var b = false;
+        try {
+          var f = page.commonObjs.has(fn) ? page.commonObjs.get(fn) : null;
+          if (f) b = !!(f.bold || f.black || /bold|black|heavy|semibold|demi/i.test(String(f.name || '')));
+          if (!b && tc.styles && tc.styles[fn] && /bold/i.test(tc.styles[fn].fontFamily || '')) b = true;
+        } catch (e) {}
+        return (fcache[fn] = b);
+      }
       var items = tc.items.filter(function (i) { return i.str && i.str.trim().length; }).map(function (i) {
-        return { s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.abs(i.transform[3]) || i.height || 10, dir: i.dir };
+        return { s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.abs(i.transform[3]) || i.height || 10, dir: i.dir, b: isBold(i.fontName) };
       });
-      items.sort(function (a, b) { return b.y - a.y; });
+      var groups = (opt && opt.columns === false) ? [items] : splitColumns(items, pw);
+      var out = [];
+      groups.forEach(function (g, gi) {
+        var segs = (g.length === 1 && g[0].rtl !== undefined && g[0].text !== undefined && g[0].items === undefined) ? [g] : ((opt && opt.tables === false) ? [g] : detectTables(g));
+        segs.forEach(function (sg) {
+          if (sg.table) { sg.table.blk = gi; sg.table.pw = pw; out.push(sg.table); return; }
+          lineify(sg).forEach(function (l) { l.blk = gi; l.pw = pw; out.push(l); });
+        });
+      });
+      return out;
+    });
+  }
+
+  // Detect a two-column page. Returns item groups in reading order (each group is one block).
+  function splitColumns(items, pw) {
+    if (items.length < 16) return [items];
+    var rtlPage = (function () {
+      var a = 0, n = 0;
+      items.forEach(function (i) { var c = (i.s.match(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length; a += c; n += i.s.length; });
+      return a > n * 0.35;
+    })();
+    var rowSet = {};
+    items.forEach(function (i) { rowSet[Math.round(i.y / 2)] = 1; });
+    var nRows = Object.keys(rowSet).length;
+    var lo = pw * 0.3, hi = pw * 0.7, best = null, run = null;
+    for (var x = lo; x <= hi; x += 2) {
+      var crossRows = {}, cross = 0;
+      for (var k = 0; k < items.length; k++) if (items[k].x < x && items[k].x + items[k].w > x) crossRows[Math.round(items[k].y / 2)] = 1;
+      cross = Object.keys(crossRows).length;
+      if (cross <= nRows * 0.12) { if (!run) run = { a: x, b: x, c: cross }; else { run.b = x; run.c = Math.min(run.c, cross); } }
+      else if (run) { if (!best || run.b - run.a > best.b - best.a) best = run; run = null; }
+    }
+    if (run && (!best || run.b - run.a > best.b - best.a)) best = run;
+    if (!best || best.b - best.a < 8) return [items];
+    var gx = (best.a + best.b) / 2;
+    var L = [], R = [], F = [];
+    var rowsMap = {};
+    items.forEach(function (i) { var k = Math.round(i.y / 2); (rowsMap[k] || (rowsMap[k] = [])).push(i); });
+    var gW = 0;
+    Object.keys(rowsMap).forEach(function (k) {
+      var row = rowsMap[k], lm = -1e9, rm = 1e9, hasL = false, hasR = false;
+      row.forEach(function (i) {
+        if (i.x + i.w / 2 < gx) { hasL = true; lm = Math.max(lm, i.x + i.w); } else { hasR = true; rm = Math.min(rm, i.x); }
+      });
+      var cross = row.some(function (i) { return i.x < gx && i.x + i.w > gx; });
+      var full = cross || (hasL && hasR && rm - lm < Math.max(12, pw * 0.03));
+      row.forEach(function (i) { if (full) F.push(i); else if (i.x + i.w / 2 < gx) L.push(i); else R.push(i); });
+    });
+    if (L.length < 8 || R.length < 8) return [items];
+    var lMax = Math.max.apply(null, L.map(function (i) { return i.x + i.w; })), rMin = Math.min.apply(null, R.map(function (i) { return i.x; }));
+    if (rMin - lMax < Math.max(12, pw * 0.03)) return [items];
+    function fill(side, edgeMin, edgeMax) {
+      var ls = lineify(side.map(function (i) { return { s: i.s, x: i.x, y: i.y, w: i.w, h: i.h, dir: i.dir, b: i.b }; }));
+      if (ls.length < 6) return false;
+      var xs0 = Math.min.apply(null, side.map(function (i) { return i.x; })), xs1 = Math.max.apply(null, side.map(function (i) { return i.x + i.w; }));
+      var ext = xs1 - xs0; if (ext < pw * 0.2) return false;
+      var longN = ls.filter(function (l) { return l.w >= ext * 0.75; }).length;
+      return longN / ls.length >= 0.35;
+    }
+    if (!fill(L) || !fill(R)) return [items];
+    var fl = lineify(F).sort(function (a, b) { return b.y - a.y; });
+    var groups = [];
+    function zone(k) {
+      var yTop = k === 0 ? 1e9 : fl[k - 1].y, yBot = k < fl.length ? fl[k].y : -1e9;
+      var inz = function (i) { return i.y < yTop - 0.5 && i.y >= yBot - 0.5 && !(k < fl.length && Math.abs(i.y - yBot) < 0.5 && false); };
+      var l = L.filter(inz), r = R.filter(inz);
+      var pair = rtlPage ? [r, l] : [l, r];
+      pair.forEach(function (g) { if (g.length) groups.push(g); });
+    }
+    for (var k2 = 0; k2 <= fl.length; k2++) {
+      zone(k2);
+      if (k2 < fl.length) groups.push({ __full: fl[k2] });
+    }
+    // full-width lines were already built: wrap them back as pre-built groups
+    return groups.map(function (g) { return g.__full ? { prebuilt: g.__full } : g; }).map(function (g) { return g.prebuilt ? [g.prebuilt] : g; }).map(function (g, i) { return g; });
+  }
+
+
+  // Finds table-like runs: 3+ consecutive rows with the same number (2+) of cells in aligned columns.
+  function detectTables(items) {
+    if (items.length < 8) return [items];
+    var byY = items.slice().sort(function (a, b) { return b.y - a.y; });
+    var rows = [];
+    byY.forEach(function (it) {
+      var R = rows[rows.length - 1];
+      if (R && Math.abs(R.y - it.y) <= Math.max(2, Math.min(R.h, it.h) * 0.45)) { R.items.push(it); R.h = Math.max(R.h, it.h); }
+      else rows.push({ y: it.y, h: it.h, items: [it] });
+    });
+    rows.forEach(function (R) {
+      R.items.sort(function (a, b) { return a.x - b.x; });
+      var cells = [], cur = null;
+      R.items.forEach(function (it) {
+        var th = Math.max(10, R.h * 1.6);
+        if (cur && it.x - cur.x1 <= th) { cur.items.push(it); cur.x1 = Math.max(cur.x1, it.x + it.w); }
+        else { cur = { items: [it], x0: it.x, x1: it.x + it.w }; cells.push(cur); }
+      });
+      R.cells = cells;
+    });
+    function sameCols(A, B) {
+      if (A.cells.length !== B.cells.length) return false;
+      for (var i = 0; i < A.cells.length; i++) {
+        var a = A.cells[i], b = B.cells[i];
+        var ov = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        if (ov <= 0 && Math.abs((a.x0 + a.x1) / 2 - (b.x0 + b.x1) / 2) > 14) return false;
+      }
+      return true;
+    }
+    var out = [], flowStart = 0, i = 0;
+    function flow(a, b) {
+      var its = [];
+      for (var k = a; k < b; k++) its = its.concat(rows[k].items);
+      if (its.length) out.push(its);
+    }
+    while (i < rows.length) {
+      if (rows[i].cells.length >= 2) {
+        var j = i + 1;
+        while (j < rows.length && rows[j].cells.length === rows[i].cells.length && sameCols(rows[i], rows[j]) && rows[j - 1].y - rows[j].y < Math.max(rows[j].h, rows[j - 1].h) * 3.2) j++;
+        if (j - i >= 3) {
+          // extend with a header row above / a footer row below when its items fit the same column bands
+          var ref = rows[i], nc = ref.cells.length;
+          var bounds = [];
+          for (var q = 0; q < nc - 1; q++) bounds.push((ref.cells[q].x1 + ref.cells[q + 1].x0) / 2);
+          var tx0 = Math.min.apply(null, rows.slice(i, j).map(function (r) { return r.cells[0].x0; })), tx1 = Math.max.apply(null, rows.slice(i, j).map(function (r) { return r.cells[r.cells.length - 1].x1; }));
+          var fit = function (row) {
+            var rx0 = Math.min.apply(null, row.items.map(function (t) { return t.x; })), rx1 = Math.max.apply(null, row.items.map(function (t) { return t.x + t.w; }));
+            if (rx0 < tx0 - 6 || rx1 > tx1 + 6) return null;
+            if (row.cells.length === nc && sameCols(ref, row)) return row.cells;
+            var cs = []; for (var z = 0; z < nc; z++) cs.push({ items: [], x0: 1e9, x1: -1e9 });
+            row.items.forEach(function (it) {
+              var c = it.x + it.w / 2, b = 0; while (b < bounds.length && c > bounds[b]) b++;
+              cs[b].items.push(it); cs[b].x0 = Math.min(cs[b].x0, it.x); cs[b].x1 = Math.max(cs[b].x1, it.x + it.w);
+            });
+            return cs.every(function (c) { return c.items.length; }) ? cs : null;
+          };
+          if (i - 1 >= flowStart && rows[i - 1].y - rows[i].y < Math.max(rows[i].h, rows[i - 1].h) * 3.2) { var up = fit(rows[i - 1]); if (up && rows[i - 1].items.length >= nc) { rows[i - 1].cells = up; i = i - 1; } }
+          if (j < rows.length && rows[j - 1].y - rows[j].y < Math.max(rows[j].h, rows[j - 1].h) * 3.2) { var dn = fit(rows[j]); if (dn && rows[j].items.length >= nc && rows[j].items.length <= nc * 3) { rows[j].cells = dn; j = j + 1; } }
+          flow(flowStart, i);
+          var trs = [], allText = '';
+          for (var k = i; k < j; k++) {
+            var cellsT = rows[k].cells.map(function (c) { var ls = lineify(c.items); return ls.map(function (l) { return l.text; }).join(' '); });
+            var rtl = isRTLText(cellsT.join(' '));
+            trs.push({ cells: cellsT, bold: rows[k].items.every(function (x) { return x.b; }) });
+            allText += cellsT.join(' ');
+          }
+          var rtlT = isRTLText(allText);
+          if (rtlT) trs.forEach(function (r) { r.cells.reverse(); });
+          var x0 = Math.min.apply(null, rows.slice(i, j).map(function (r) { return r.cells[0].x0; }));
+          var x1 = Math.max.apply(null, rows.slice(i, j).map(function (r) { return r.cells[r.cells.length - 1].x1; }));
+          out.push({ table: { text: trs.map(function (r) { return r.cells.join('\t'); }).join('\n'), rtl: rtlT, y: rows[i].y, h: rows[i].h, w: x1 - x0, x0: x0, x1: x1, bold: false, rows: trs, ncols: rows[i].cells.length } });
+          i = j; flowStart = j; continue;
+        }
+      }
+      if (rows[i].cells.length >= 2) {
+        // looser pass: neighbouring cells may touch in some rows, so re-split every row by the widest row's column bands
+        var k3 = i + 1;
+        while (k3 < rows.length && rows[k3].cells.length >= 2 && rows[k3 - 1].y - rows[k3].y < Math.max(rows[k3].h, rows[k3 - 1].h) * 3.2) k3++;
+        if (k3 - i >= 3) {
+          var ref2 = rows[i];
+          for (var q2 = i; q2 < k3; q2++) if (rows[q2].cells.length > ref2.cells.length) ref2 = rows[q2];
+          var nc2 = ref2.cells.length, b2 = [];
+          for (var q3 = 0; q3 < nc2 - 1; q3++) b2.push((ref2.cells[q3].x1 + ref2.cells[q3 + 1].x0) / 2);
+          var t0 = ref2.cells[0].x0, t1 = ref2.cells[nc2 - 1].x1, okAll = true, fitted = [];
+          for (var q4 = i; q4 < k3 && okAll; q4++) {
+            var R2 = rows[q4], cs2 = [];
+            for (var z2 = 0; z2 < nc2; z2++) cs2.push({ items: [], x0: 1e9, x1: -1e9 });
+            R2.items.forEach(function (it) {
+              var c = it.x + it.w / 2, bb = 0; while (bb < b2.length && c > b2[bb]) bb++;
+              cs2[bb].items.push(it);
+            });
+            var filled = cs2.filter(function (c) { return c.items.length; }).length;
+            var rx0 = Math.min.apply(null, R2.items.map(function (t) { return t.x; })), rx1 = Math.max.apply(null, R2.items.map(function (t) { return t.x + t.w; }));
+            if (filled < 2 || rx0 < t0 - 6 || rx1 > t1 + 6 || filled < nc2 - 1) okAll = false;
+            fitted.push(cs2);
+          }
+          if (okAll) {
+            flow(flowStart, i);
+            var trs2 = [], all2 = '';
+            fitted.forEach(function (cs, idx) {
+              var cellsT = cs.map(function (c) { return c.items.length ? lineify(c.items).map(function (l) { return l.text; }).join(' ') : ''; });
+              all2 += cellsT.join(' ');
+              trs2.push({ cells: cellsT, bold: rows[i + idx].items.every(function (x) { return x.b; }) });
+            });
+            var rtl2 = isRTLText(all2);
+            if (rtl2) trs2.forEach(function (r) { r.cells.reverse(); });
+            out.push({ table: { text: trs2.map(function (r) { return r.cells.join('\t'); }).join('\n'), rtl: rtl2, y: rows[i].y, h: rows[i].h, w: t1 - t0, x0: t0, x1: t1, bold: false, rows: trs2, ncols: nc2 } });
+            i = k3; flowStart = k3; continue;
+          }
+        }
+      }
+      i++;
+    }
+    flow(flowStart, rows.length);
+    return out;
+  }
+
+  function lineify(items) {
+    if (items.length === 1 && items[0] && items[0].text !== undefined && items[0].items === undefined && items[0].rtl !== undefined) return items;
+    {
+      items = items.slice().sort(function (a, b) { return b.y - a.y; });
       var lines = [];
       items.forEach(function (it) {
         var L = lines[lines.length - 1];
@@ -176,13 +388,15 @@
           str += its[idx2].s;
         });
         var minX = Math.min.apply(null, L.items.map(function (i) { return i.x; })), maxX = Math.max.apply(null, L.items.map(function (i) { return i.x + i.w; }));
-        out.push({ text: normAr(str.replace(/\s+$/, '')), rtl: rtl, y: L.y, h: L.h, w: maxX - minX });
+        var bc = 0, tc2 = 0;
+        L.items.forEach(function (i) { tc2 += i.s.length; if (i.b) bc += i.s.length; });
+        out.push({ text: normAr(str.replace(/\s+$/, '')), rtl: rtl, y: L.y, h: L.h, w: maxX - minX, x0: minX, x1: maxX, bold: tc2 > 0 && bc / tc2 > 0.6 });
       });
       return out;
-    });
+    }
   }
 
-  function pdfParagraphs(file, onProgress) {
+  function pdfParagraphs(file, onProgress, opt) {
     return openPdf(file).then(function (pdf) {
       // Fast check on up to 10 pages spread over the file: stop early on image-only PDFs.
       var idx = [], step = Math.max(1, Math.floor(pdf.numPages / 10));
@@ -195,13 +409,13 @@
       var pages = [];
       var chain = Promise.resolve();
       for (var p = 1; p <= pdf.numPages; p++) (function (p) {
-        chain = chain.then(function () { return pdf.getPage(p); }).then(pageLines).then(function (lines) {
+        chain = chain.then(function () { return pdf.getPage(p); }).then(function (pg0) { return pageLines(pg0, opt); }).then(function (lines) {
           // group lines into paragraphs by vertical gap
           var paras = [], cur = null, prev = null;
           var maxW = Math.max.apply(null, [1].concat(lines.map(function (l) { return l.w; })));
           lines.forEach(function (l) {
             var gap = prev ? prev.y - l.y : 0;
-            if (!cur || gap > Math.max(prev.h, l.h) * 1.35 || prev.w < maxW * 0.7) { cur = { lines: [l.text], rtl: l.rtl }; paras.push(cur); }
+            if (!cur || prev.blk !== l.blk || gap > Math.max(prev.h, l.h) * 1.35 || prev.w < maxW * 0.7) { cur = { lines: [l.text], rtl: l.rtl }; paras.push(cur); }
             else cur.lines.push(l.text);
             prev = l;
           });
@@ -268,26 +482,170 @@
     });
   }
 
-  function docxParagraph(text, rtl) {
-    var run = '<w:r><w:rPr>' + (rtl ? '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:lang w:bidi="ar-SA"/>' : '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>') + '<w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>';
+
+  /* ---- document structure for Word: paragraphs, headings, lists, alignment ---- */
+  var BULLET_RE = /^(?:[\u2022\u25CF\u25AA\u25E6\u2023\u00B7\u25CB\u25A0\u25A1\u2043]\s*|[*\-\u2013\u2014]\s+)/;
+  var NUM_RE = /^(?:(\d{1,3}|[\u0660-\u0669]{1,3}|[A-Za-z])[.)]|[.)](\d{1,3}|[\u0660-\u0669]{1,3}))(?:\s+|(?=[^\d\s.,]))/;
+  function structureDoc(pages) {
+    // body size = most common line height by character count
+    var hist = {};
+    pages.forEach(function (pg) { pg.lines.forEach(function (l) { var k = Math.round(l.h * 2) / 2; hist[k] = (hist[k] || 0) + l.text.length; }); });
+    var body = 12, bestN = -1;
+    Object.keys(hist).forEach(function (k) { if (hist[k] > bestN) { bestN = hist[k]; body = +k; } });
+    var paras = [];
+    var stats = { body: body, headings: 0, lists: 0, columns: 0 };
+    pages.forEach(function (pg, pi) {
+      var lines = pg.lines, i = 0, cur = null, prev = null;
+      var blocks = {};
+      lines.forEach(function (l) {
+        if (l.rows) return;
+        var b = blocks[l.blk] || (blocks[l.blk] = { x0: 1e9, x1: -1e9, n: 0 });
+        b.x0 = Math.min(b.x0, l.x0); b.x1 = Math.max(b.x1, l.x1); b.n++;
+      });
+      Object.keys(blocks).forEach(function (k) {
+        var xs0 = [], xs1 = [], rt = 0, n = 0;
+        lines.forEach(function (l) { if (!l.rows && String(l.blk) === k && l.h < body * 1.2 && l.text.length > 25) { xs0.push(l.x0); xs1.push(l.x1); n++; if (l.rtl) rt++; } });
+        var sd = function (a) { if (a.length < 2) return 0; var m = a.reduce(function (x, y) { return x + y; }, 0) / a.length; return Math.sqrt(a.reduce(function (x, y) { return x + (y - m) * (y - m); }, 0) / a.length); };
+        var d0 = sd(xs0), d1 = sd(xs1);
+        blocks[k].right = n && Math.abs(d0 - d1) < 1.5 ? rt * 2 > n : d1 < d0;
+      });
+      if (Object.keys(blocks).length > 1) stats.columns++;
+      var pageW = (lines[0] && lines[0].pw) || 595;
+      var gaps = [];
+      for (var gi = 1; gi < lines.length; gi++) {
+        if (lines[gi].rows || lines[gi - 1].rows) continue;
+        var gg = lines[gi - 1].y - lines[gi].y;
+        if (lines[gi - 1].blk === lines[gi].blk && gg > 0 && Math.abs(lines[gi].h - lines[gi - 1].h) < 1) gaps.push(gg);
+      }
+      gaps.sort(function (a, b) { return a - b; });
+      var pitch = gaps.length ? gaps[Math.floor(gaps.length * 0.4)] : body * 1.3;
+      lines.forEach(function (l) {
+        if (l.rows) { cur = null; prev = null; paras.push({ kind: 'table', rows: l.rows, rtl: l.rtl, ncols: l.ncols, text: l.text, lines: [], page: pi }); return; }
+        var B = blocks[l.blk];
+        var bw = Math.max(1, B.x1 - B.x0);
+        var kind = 'p';
+        var big = l.h >= body * 1.15 || (l.h >= body * 1.05 && l.bold);
+        var shortLine = l.text.length <= 110;
+        if (big && shortLine) kind = l.h >= body * 1.6 ? 'h1' : l.h >= body * 1.3 ? 'h2' : 'h3';
+        else if (l.bold && shortLine && l.text.length <= 70 && !/[.:\u061B\u060C,;]$/.test(l.text) && B.n > 1) kind = 'h3';
+        var listType = null;
+        if (kind === 'p') {
+          if (BULLET_RE.test(l.text)) listType = 'bullet';
+          else if (NUM_RE.test(l.text)) listType = 'num';
+        }
+        var gap = prev ? prev.y - l.y : 0;
+        var lead = prev ? Math.max(prev.h, l.h) : l.h;
+        var newPara = !cur || !prev || prev.blk !== l.blk || prev.rtl !== l.rtl || kind !== cur.kind || kind !== 'p' || !!listType ||
+          gap > Math.max(pitch * 1.3, lead * 1.2) || gap < -2 ||
+          Math.abs(l.h - prev.h) > body * 0.15 || (l.bold !== prev.bold && !cur.mixedOk);
+        if (!newPara) {
+          // previous line clearly ended a paragraph
+          var avg = prev.w / Math.max(1, prev.text.length);
+          var fw = (l.text.split(' ')[0] || '').length * avg;
+          var room = B.right ? (prev.x0 - B.x0) : (B.x1 - prev.x1);
+          var shortPrev = room > (fw + avg) * 1.25 + 2;
+          var indent = B.right ? (B.x1 - l.x1) : (l.x0 - B.x0);
+          var prevIndent = B.right ? (B.x1 - prev.x1) : (prev.x0 - B.x0);
+          if (shortPrev || indent > prevIndent + lead * 0.9) newPara = true;
+          else if (/[.!?\u061F\u06D4:]$/.test(prev.text) && indent > lead * 0.5 && indent > prevIndent + 2) newPara = true;
+        }
+        var leftSpace = l.x0 - B.x0, rightSpace = B.x1 - l.x1;
+        var center = (l.w < bw * 0.85) && Math.abs(leftSpace - rightSpace) < bw * 0.06 && leftSpace > bw * 0.08;
+        if (newPara) {
+          cur = { kind: kind, rtl: l.rtl, size: l.h, bold: l.bold, list: listType, center: center, lines: [l.text], page: pi };
+          if (listType) { cur.lines[0] = l.text.replace(listType === 'bullet' ? BULLET_RE : NUM_RE, ''); cur.marker = (l.text.match(listType === 'bullet' ? BULLET_RE : NUM_RE) || [''])[0].trim(); }
+          paras.push(cur);
+        } else cur.lines.push(l.text);
+        var ind = B.right ? (B.x1 - l.x1) : (l.x0 - B.x0);
+        if (cur.lines.length === 1 || cur.minInd === undefined) { cur.firstInd = ind; cur.minInd = ind; }
+        else cur.minInd = Math.min(cur.minInd, ind);
+        cur.lead = lead;
+        prev = l;
+      });
+      if (paras.length) paras[paras.length - 1].pageEnd = pi < pages.length - 1;
+    });
+    paras.forEach(function (p) { if (p.kind !== 'table' && p.center && p.lines.length > 1) p.center = false; });
+    // lists without a drawn marker: whole paragraph is indented (hanging or not), not just its first line
+    paras.forEach(function (p) {
+      if (p.kind === 'p' && !p.list && !p.center && p.minInd >= p.lead * 1.2 && p.firstInd <= p.minInd + p.lead * 0.5) { p.list = 'bullet'; p.noMarker = true; }
+    });
+    // join lines into text
+    paras.forEach(function (p) {
+      if (p.kind === 'table') return;
+      var t = '';
+      p.lines.forEach(function (ln, k) {
+        if (!k) { t = ln; return; }
+        if (!p.rtl && /[a-z]-$/.test(t) && /^[a-z]/.test(ln)) t = t.slice(0, -1) + ln;
+        else t += ' ' + ln;
+      });
+      p.text = t.replace(/\s{2,}/g, ' ').trim();
+      if (p.kind === 'table') { stats.tables = (stats.tables || 0) + 1; return; }
+      if (p.kind !== 'p') stats.headings++;
+      if (p.list) stats.lists++;
+    });
+    paras = paras.filter(function (p) { return p.text || p.kind === 'table'; });
+    return { paras: paras, stats: stats };
+  }
+
+  function docxTable(p, ctx) {
+    var n = p.ncols, w = Math.floor(9638 / n);
+    var tp = '<w:tblPr><w:tblW w:w="5000" w:type="pct"/>' + (p.rtl ? '<w:bidiVisual/>' : '') + '<w:tblBorders>' +
+      ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(function (b) { return '<w:' + b + ' w:val="single" w:sz="4" w:space="0" w:color="999999"/>'; }).join('') +
+      '</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>';
+    var grid = '<w:tblGrid>' + new Array(n + 1).join('<w:gridCol w:w="' + w + '"/>') + '</w:tblGrid>';
+    var trs = p.rows.map(function (r, ri) {
+      var tcs = r.cells.map(function (c) {
+        var cp = { text: c, rtl: isRTLText(c) || (!/[A-Za-z]/.test(c) && p.rtl && !/^[\d\s.,%+\-]+$/.test(c)), bold: ri === 0 && r.bold };
+        if (/^[\d\s.,%+\-\u066A\u066B\u0660-\u0669]+$/.test(c)) cp.rtl = false;
+        return '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + docxParagraph(cp, ctx) + '</w:tc>';
+      }).join('');
+      return '<w:tr>' + (ri === 0 ? '<w:trPr><w:tblHeader/></w:trPr>' : '') + tcs + '</w:tr>';
+    }).join('');
+    return '<w:tbl>' + tp + grid + trs + '</w:tbl><w:p><w:pPr><w:spacing w:after="120"/></w:pPr></w:p>';
+  }
+  function docxParagraph(p, ctx) {
+    if (typeof p === 'string') p = { text: p };
+    var rtl = !!p.rtl, text = p.text || '';
+    var head = p.kind && p.kind !== 'p';
+    var rpr = (rtl ? '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>' : '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>') +
+      ((p.bold && !head) ? '<w:b/><w:bCs/>' : '') + (rtl ? '<w:rtl/><w:lang w:bidi="ar-SA"/>' : '');
+    if (!head) { var sz = (ctx && ctx.sz) || 24; rpr += '<w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/>'; }
+    var run = '<w:r><w:rPr>' + rpr + '</w:rPr>';
     var parts = text.split('\n');
     var inner = parts.map(function (t, i) { return (i ? '<w:br/>' : '') + '<w:t xml:space="preserve">' + escXml(t) + '</w:t>'; }).join('');
-    return '<w:p><w:pPr>' + (rtl ? '<w:bidi/><w:jc w:val="left"/>' : '') + '<w:spacing w:after="160"/></w:pPr>' + run + inner + '</w:r></w:p>';
+    var ppr = '';
+    if (head) ppr += '<w:pStyle w:val="Heading' + p.kind.charAt(1) + '"/>';
+    if (p.list && p.numId) ppr += '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + p.numId + '"/></w:numPr>';
+    if (rtl) ppr += '<w:bidi/>';
+    if (p.center) ppr += '<w:jc w:val="center"/>';
+    else if (rtl) ppr += '<w:jc w:val="left"/>';
+    if (!head) ppr += '<w:spacing w:after="' + (p.list ? 60 : 160) + '"/>';
+    return '<w:p><w:pPr>' + ppr + '</w:pPr>' + run + inner + '</w:r></w:p>';
   }
-  function buildDocx(paras) {
+  function buildDocx(paras, opt) {
+    opt = opt || {};
+    var sz = Math.max(18, Math.min(28, Math.round((opt.body || 12) * 2)));
+    var numCount = 2, lastNum = false, anyList = false, curNum = 0;
+    paras.forEach(function (p) {
+      if (p.list === 'bullet') { p.numId = 1; anyList = true; lastNum = false; }
+      else if (p.list === 'num') { if (!lastNum) { curNum = ++numCount; } p.numId = curNum; lastNum = true; anyList = true; }
+      else lastNum = false;
+    });
     var NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
     var body = '';
     paras.forEach(function (p, i) {
-      body += docxParagraph(p.text, p.rtl);
+      body += p.kind === 'table' ? docxTable(p, { sz: sz }) : docxParagraph(p, { sz: sz });
       if (p.pageEnd && i < paras.length - 1) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     });
     var XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
     var doc = XML + '<w:document ' + NS + '><w:body>' + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
-    var styles = XML + '<w:styles ' + NS + '><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Arial"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>';
+    var styles = XML + '<w:styles ' + NS + '><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Arial"/><w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' + [1, 2, 3].map(function (n) { var k = [1.8, 1.5, 1.25][n - 1]; var hs = Math.round(sz * k); return '<w:style w:type="paragraph" w:styleId="Heading' + n + '"><w:name w:val="heading ' + n + '"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:spacing w:before="' + (n === 1 ? 360 : 240) + '" w:after="120"/><w:outlineLvl w:val="' + (n - 1) + '"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="' + hs + '"/><w:szCs w:val="' + hs + '"/></w:rPr></w:style>'; }).join('') + '</w:styles>';
     var settings = XML + '<w:settings ' + NS + '><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/><w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/><w:compatSetting w:name="enableOpenTypeFeatures" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/><w:compatSetting w:name="doNotFlipMirrorIndents" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat></w:settings>';
-    var ct = XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>';
+    var ct = XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>';
     var rels = XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>';
-    var docRels = XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>';
+    var docRels = XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>';
+    var numbering = XML + '<w:numbering ' + NS + '><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="\u2022"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/></w:rPr></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>' +
+      (function () { var o = ''; for (var n = 3; n <= numCount; n++) o += '<w:num w:numId="' + n + '"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>'; return o; })() + '</w:numbering>';
     var now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
     var core = XML + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:creator>FileForge</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">' + now + '</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">' + now + '</dcterms:modified></cp:coreProperties>';
     var app = XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Office Word</Application><AppVersion>16.0000</AppVersion></Properties>';
@@ -299,6 +657,7 @@
         'word/_rels/document.xml.rels': u8(docRels),
         'word/styles.xml': u8(styles),
         'word/settings.xml': u8(settings),
+        'word/numbering.xml': u8(numbering),
         'docProps/core.xml': u8(core),
         'docProps/app.xml': u8(app)
       });
@@ -307,17 +666,11 @@
   }
 
   function pdfToWord(file, o) {
-    return pdfParagraphs(file, o.onProgress).then(function (r) {
+    return pdfParagraphs(file, o.onProgress, { style: true }).then(function (r) {
       checkExtractable(r);
-      var paras = [];
-      r.pages.forEach(function (pg) {
-        pg.paras.forEach(function (p, i) {
-          paras.push({ text: p.lines.join(p.rtl ? ' ' : '\n'), rtl: p.rtl });
-        });
-        if (paras.length) paras[paras.length - 1].pageEnd = true;
-      });
-      if (!paras.length) throw new Error('لا يوجد نص قابل للاستخراج (ربما PDF ممسوح ضوئيًا) / No extractable text (maybe a scanned PDF)');
-      return buildDocx(paras).then(function (b) { return { blob: b, name: base(file.name) + '.docx' }; });
+      var st = structureDoc(r.pages);
+      if (!st.paras.length) throw new Error('لا يوجد نص قابل للاستخراج (ربما PDF ممسوح ضوئيًا) / No extractable text (maybe a scanned PDF)');
+      return buildDocx(st.paras, { body: st.stats.body }).then(function (b) { return { blob: b, name: base(file.name) + '.docx', stats: st.stats }; });
     });
   }
 
@@ -1361,6 +1714,6 @@
     },
     zipFiles: zipFiles,
     tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf },
-    _internal: { checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
+    _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
