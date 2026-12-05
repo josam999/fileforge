@@ -987,6 +987,135 @@
     });
   }
 
+  /* ---------- Word to Markdown ---------- */
+  function mdText(t) {
+    return t.replace(/\u00A0/g, ' ').replace(/([\\`*_\[\]])/g, '\\$1').replace(/</g, '\\<');
+  }
+  function mdLineStart(l) {
+    return l.replace(/^(\s*)(#{1,6}(?:\s|$)|[-+](?:\s|$)|\d+[.)](?:\s|$)|>)/, function (m, sp, tok) { return sp + '\\' + tok; });
+  }
+  function htmlToMdRich(html) {
+    var d = htmlDoc(html), stats = { images: 0 };
+    function inline(n, inCell) {
+      if (n.nodeType === 3) return mdText(n.nodeValue.replace(/\s+/g, ' '));
+      if (n.nodeType !== 1) return '';
+      var tag = n.tagName;
+      if (tag === 'IMG') { stats.images++; return '*[صورة محذوفة / image omitted]*'; }
+      if (tag === 'BR') return inCell ? '<br>' : '  \n';
+      var c = Array.prototype.map.call(n.childNodes, function (k) { return inline(k, inCell); }).join('');
+      function wrap(mark) {
+        var m = /^(\s*)([\s\S]*?)(\s*)$/.exec(c);
+        return m[2] ? m[1] + mark + m[2] + mark + m[3] : c;
+      }
+      switch (tag) {
+        case 'STRONG': case 'B': return wrap('**');
+        case 'EM': case 'I': return wrap('*');
+        case 'S': case 'DEL': case 'STRIKE': return wrap('~~');
+        case 'CODE': return c.trim() ? '`' + n.textContent + '`' : c;
+        case 'A': {
+          var href = (n.getAttribute('href') || '').replace(/\s/g, '%20').replace(/\)/g, '%29').replace(/\(/g, '%28');
+          return href && c.trim() ? '[' + c.trim() + '](' + href + ')' : c;
+        }
+        case 'SUP': return c.trim() ? '<sup>' + c + '</sup>' : c;
+        case 'SUB': return c.trim() ? '<sub>' + c + '</sub>' : c;
+        default: return c;
+      }
+    }
+    function tidy(s) { return s.replace(/[ \t]+\n/g, function (m) { return m; }).replace(/^ +| +$/g, ''); }
+    function listMd(n, depth) {
+      var ordered = n.tagName === 'OL', i = 0, out = [], pad = new Array(depth * (ordered ? 3 : 2) + 1).join(' ');
+      Array.prototype.forEach.call(n.children, function (li) {
+        if (li.tagName !== 'LI') return;
+        i++;
+        var texts = [], subs = [];
+        Array.prototype.forEach.call(li.childNodes, function (k) {
+          if (k.nodeType === 1 && (k.tagName === 'UL' || k.tagName === 'OL')) subs.push(listMd(k, depth + 1));
+          else texts.push(inline(k, false));
+        });
+        var line = texts.join('').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
+        out.push(pad + (ordered ? i + '. ' : '- ') + (line || ' ').replace(/^\s$/, ''));
+        subs.forEach(function (sx) { out.push(sx); });
+      });
+      return out.join('\n');
+    }
+    function tableMd(t) {
+      var rows = [];
+      Array.prototype.forEach.call(t.querySelectorAll('tr'), function (tr) {
+        var cells = [];
+        Array.prototype.forEach.call(tr.children, function (td) {
+          var parts = [];
+          Array.prototype.forEach.call(td.childNodes, function (k) {
+            var s = inline(k, true).replace(/\s+/g, ' ').trim();
+            if (s) parts.push(s);
+          });
+          cells.push(parts.join('<br>').replace(/\|/g, '\\|'));
+          var span = parseInt(td.getAttribute('colspan') || '1', 10);
+          for (var q = 1; q < span; q++) cells.push('');
+        });
+        rows.push(cells);
+      });
+      rows = rows.filter(function (r) { return r.length; });
+      if (!rows.length) return '';
+      var w = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+      function line(r) { var c = []; for (var i = 0; i < w; i++) c.push(r[i] || ''); return '| ' + c.join(' | ') + ' |'; }
+      var out = [line(rows[0]), '| ' + new Array(w + 1).join('--- | ').replace(/ \| $/, ' |')];
+      rows.slice(1).forEach(function (r) { out.push(line(r)); });
+      return out.join('\n');
+    }
+    function block(n) {
+      if (n.nodeType === 3) { var t = n.nodeValue.replace(/\s+/g, ' ').trim(); return t ? mdLineStart(mdText(t)) + '\n\n' : ''; }
+      if (n.nodeType !== 1) return '';
+      var tag = n.tagName;
+      if (/^H[1-6]$/.test(tag)) { var h = inline(n, false).replace(/\s+/g, ' ').trim(); return h ? new Array(+tag[1] + 1).join('#') + ' ' + h + '\n\n' : ''; }
+      if (tag === 'P') { var p = inline(n, false).trim(); return p ? p.split('\n').map(mdLineStart).join('\n') + '\n\n' : ''; }
+      if (tag === 'UL' || tag === 'OL') return listMd(n, 0) + '\n\n';
+      if (tag === 'TABLE') return tableMd(n) + '\n\n';
+      if (tag === 'BLOCKQUOTE') {
+        var inner = Array.prototype.map.call(n.childNodes, block).join('').trim();
+        return inner ? inner.split('\n').map(function (l) { return l ? '> ' + l : '>'; }).join('\n') + '\n\n' : '';
+      }
+      if (tag === 'HR') return '---\n\n';
+      return Array.prototype.map.call(n.childNodes, block).join('');
+    }
+    var md = block(d.body).replace(/\n{3,}/g, '\n\n').trim();
+    return { md: md ? md + '\n' : '', stats: stats };
+  }
+  function docxToMd(file, o) {
+    return Promise.all([libs.mammoth(), libs.zip()]).then(function () { return readBuf(file); }).then(function (ab) {
+      // Word marks bold/italic of Arabic (complex-script) text with w:bCs / w:iCs only; mammoth reads w:b / w:i, so mirror them
+      try {
+        var zf = fflate.unzipSync(new Uint8Array(ab), { filter: function (f) { return f.name === 'word/document.xml'; } });
+        if (zf['word/document.xml']) {
+          var xml = fflate.strFromU8(zf['word/document.xml']);
+          var fixed = xml.replace(/<w:rPr>([\s\S]*?)<\/w:rPr>/g, function (m, inner) {
+            var add = '';
+            if (/<w:bCs\s*\/>/.test(inner) && !/<w:b\s*\/>/.test(inner)) add += '<w:b/>';
+            if (/<w:iCs\s*\/>/.test(inner) && !/<w:i\s*\/>/.test(inner)) add += '<w:i/>';
+            return add ? '<w:rPr>' + add + inner + '</w:rPr>' : m;
+          });
+          if (fixed !== xml) {
+            var all = fflate.unzipSync(new Uint8Array(ab));
+            all['word/document.xml'] = fflate.strToU8(fixed);
+            ab = fflate.zipSync(all).buffer;
+          }
+        }
+      } catch (e) { /* keep the original file if it cannot be patched */ }
+      return mammoth.convertToHtml({ arrayBuffer: ab }, {
+        convertImage: mammoth.images.imgElement(function () { return Promise.resolve({ src: 'about:blank' }); }),
+        styleMap: ["p[style-name='Title'] => h1:fresh", "p[style-name='Subtitle'] => h2:fresh", "p[style-name='Quote'] => blockquote > p:fresh", "p[style-name='Intense Quote'] => blockquote > p:fresh", "u => u"]
+      });
+    }).catch(function (e) {
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADDOCX, 'DOCX_INVALID');
+    }).then(function (r) {
+      var out = htmlToMdRich(r.value);
+      if (!out.md.trim()) throw codedError(MSG_EMPTY_TEXT, 'EMPTY_TEXT');
+      var res = { blob: textBlob(out.md, 'text/markdown'), name: base(file.name) + '.md', stats: out.stats };
+      if (out.stats.images) res.noteText = 'الصور (' + out.stats.images + ') لا تُنقل إلى Markdown وتظهر كعلامة نصية. / Images (' + out.stats.images + ') are not carried into Markdown and show as a text marker.';
+      return res;
+    });
+  }
+
   function pdfToImages(fmt) {
     return function (file, o) {
       var scale = o.pdfScale || 2;
@@ -1985,6 +2114,7 @@
   add('docx', 'pdf', 'PDF', docxToPdf);
   add('docx', 'txt', 'TXT', docxToText);
   add('docx', 'html', 'HTML', docxToHtml);
+  add('docx', 'md', 'Markdown', docxToMd);
 
   ['xlsx', 'xls'].forEach(function (e) { add(e, 'pdf', 'PDF', sheetToPdf); });
   add('csv', 'pdf', 'PDF', sheetToPdf);
