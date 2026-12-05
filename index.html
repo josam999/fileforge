@@ -135,53 +135,6 @@
     <input id="toolFile" type="file" multiple hidden>
   </section>
 
-  <section class="card imgtools" id="imgTools">
-    <h2 data-i18n="i_title"></h2>
-    <p class="muted" data-i18n="i_sub"></p>
-    <button class="btn" type="button" id="imgPick" data-i18n="i_pick"></button>
-    <input id="imgFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>
-    <div id="imgInfo" class="muted imginfo"></div>
-    <div id="imgStage" class="imgstage" hidden>
-      <div class="imgwrap" id="imgWrap">
-        <canvas id="imgPrev"></canvas>
-        <div class="cropbox" id="cropBox" hidden>
-          <i class="ch" data-h="nw"></i><i class="ch" data-h="ne"></i>
-          <i class="ch" data-h="sw"></i><i class="ch" data-h="se"></i>
-        </div>
-      </div>
-      <label class="check"><input type="checkbox" id="cropOn"> <span data-i18n="i_cropOn"></span></label>
-      <div class="imgrow">
-        <button class="btn sm" type="button" id="rotL" data-i18n="i_rotL"></button>
-        <button class="btn sm" type="button" id="rotR" data-i18n="i_rotR"></button>
-        <button class="btn sm" type="button" id="rotReset" data-i18n="i_reset"></button>
-      </div>
-      <div class="optrow">
-        <label for="imgAng" data-i18n="i_angle"></label>
-        <input id="imgAng" type="range" min="-180" max="180" value="0"><output id="imgAngOut">0°</output>
-      </div>
-      <div class="imgrow">
-        <label for="imgMode" data-i18n="i_sizeBy"></label>
-        <select id="imgMode"><option value="px" data-i18n="i_px"></option><option value="pct" data-i18n="i_pct"></option></select>
-      </div>
-      <div class="imgrow">
-        <label class="fld"><span data-i18n="i_width"></span><input id="imgW" type="number" inputmode="numeric" min="1"></label>
-        <label class="fld"><span data-i18n="i_height"></span><input id="imgH" type="number" inputmode="numeric" min="1"></label>
-      </div>
-      <label class="check"><input type="checkbox" id="imgLock" checked> <span data-i18n="i_lock"></span></label>
-      <div class="imgrow">
-        <label for="imgFmt" data-i18n="i_format"></label>
-        <select id="imgFmt"><option value="png">PNG</option><option value="jpg" selected>JPG</option><option value="webp">WEBP</option></select>
-      </div>
-      <div class="optrow" id="imgQRow">
-        <label for="imgQ" data-i18n="i_quality"></label>
-        <input id="imgQ" type="range" min="30" max="100" value="90"><output id="imgQOut">90</output>
-      </div>
-      <button class="btn primary" type="button" id="imgRun" data-i18n="i_run"></button>
-      <div class="tres" id="imgRes"></div>
-      <p class="muted imgnote" data-i18n="i_note"></p>
-    </div>
-  </section>
-
   <section class="card arnote" id="arNote">
     <h2 data-i18n="arTitle"></h2>
     <p data-i18n="arBody"></p>
@@ -204,8 +157,6 @@
 <script src="js/converters.js"></script>
 <script src="js/i18n.js"></script>
 <script src="js/app.js"></script>
-<script src="js/imgedit.js"></script>
 <script src="js/tools.js"></script>
-<script src="js/imgtools.js"></script>
 </body>
 </html>
