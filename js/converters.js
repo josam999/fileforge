@@ -76,6 +76,7 @@
     return libs.pdf().then(function () { return readBuf(file); }).then(function (buf) {
       return pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise.catch(function (e) {
         if (e && (e.name === 'PasswordException' || /password/i.test(e.message || ''))) throw codedError(MSG_PW, 'PDF_LOCKED');
+        if (e && /invalid pdf|missing pdf|unexpected end|no pdf header|invalid header|bad xref|not a pdf|invalid|corrupt/i.test((e.name || '') + ' ' + (e.message || ''))) throw codedError(MSG_BADPDF, 'PDF_INVALID');
         throw e;
       });
     });
@@ -215,6 +216,11 @@
   var MSG_IMAGE = 'هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.';
   var MSG_FONT = 'نص هذا الملف غير قابل للاستخراج لأن خطوطه لا تحتوي خريطة يونيكود صحيحة (يظهر رموزًا غير مقروءة). لا يمكن تحويله بشكل موثوق. / The text in this PDF cannot be extracted because its fonts have no usable Unicode map (it comes out as unreadable symbols).';
   var MSG_PW = 'هذا الملف PDF محمي بكلمة مرور، لذلك لا يمكن فتحه أو تحويله بدون كلمة السر. افتحه في قارئ PDF وأزل الحماية (أو احفظ نسخة بدون كلمة سر) ثم أعد المحاولة. / This PDF is password-protected, so it cannot be opened or converted without the password. Remove the protection or save an unprotected copy, then try again.';
+  var MSG_BADPDF = 'هذا الملف ليس PDF صالحًا: إما أن الملف تالف أو أن امتداده خاطئ وليس ملف PDF حقيقي. افتحه في قارئ PDF للتأكد، أو استخدم الملف الأصلي. / This file is not a valid PDF: it is damaged, or its extension is wrong and it is not really a PDF. Open it in a PDF reader to check, or use the original file.';
+  var MSG_BADDOCX = 'هذا الملف ليس مستند Word صالحًا (تالف أو امتداده خاطئ). جرّب فتحه في Word أو استخدم الملف الأصلي. / This file is not a valid Word document (damaged, or the extension is wrong). Try opening it in Word, or use the original file.';
+  var MSG_BADXLS = 'هذا الملف ليس جدول Excel صالحًا (تالف أو امتداده خاطئ). جرّب فتحه في Excel أو استخدم الملف الأصلي. / This file is not a valid Excel workbook (damaged, or the extension is wrong). Try opening it in Excel, or use the original file.';
+  var MSG_EMPTY = 'الملف فارغ (0 بايت) ولا يوجد ما يمكن تحويله. / The file is empty (0 bytes), so there is nothing to convert.';
+  var MSG_EMPTY_TEXT = 'لا يوجد نص داخل هذا الملف، فلا شيء لتحويله. / There is no text in this file, so there is nothing to convert.';
   var URLISH = /(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|info|co|io|me|ly|app|blog|site|xyz)\b)/i;
   function normLine(t) { return t.replace(/[\s\d\u0660-\u0669]+/g, '').toLowerCase(); }
   function checkExtractable(r) {
@@ -353,12 +359,17 @@
   function docxHtmlBody(file) {
     return libs.mammoth().then(function () { return readBuf(file); }).then(function (ab) {
       return mammoth.convertToHtml({ arrayBuffer: ab });
-    }).then(function (r) { return r.value; });
+    }).then(function (r) { return r.value; }).catch(function (e) {
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADDOCX, 'DOCX_INVALID');
+    });
   }
   function docxToText(file) {
-    return libs.mammoth().then(function () { return readBuf(file); }).then(function (ab) {
-      return mammoth.extractRawText({ arrayBuffer: ab });
-    }).then(function (r) { return { blob: textBlob(r.value), name: base(file.name) + '.txt' }; });
+    return docxHtmlBody(file).then(function (html) {
+      var t = htmlToText(html);
+      if (!t.trim()) throw codedError(MSG_EMPTY_TEXT, 'EMPTY_TEXT');
+      return { blob: textBlob(t), name: base(file.name) + '.txt' };
+    });
   }
   function docxToHtml(file) {
     return docxHtmlBody(file).then(function (html) {
@@ -477,6 +488,9 @@
   function readWorkbook(file) {
     return libs.xlsx().then(function () { return readBuf(file); }).then(function (ab) {
       return XLSX.read(new Uint8Array(ab), { type: 'array', cellDates: true });
+    }).catch(function (e) {
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADXLS, 'XLSX_INVALID');
     });
   }
   function excelToCsv(file) {
@@ -682,17 +696,17 @@
     var d = htmlDoc(s);
     d.querySelectorAll('script,style,noscript,head').forEach(function (e) { e.remove(); });
     var out = '';
-    (function walk(n) {
+    (function walk(n, inCell) {
       if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; }
       if (n.nodeType !== 1) return;
+      var cell = n.tagName === 'TD' || n.tagName === 'TH';
       var b = BLOCK.test(n.tagName);
-      if (n.tagName === 'LI') out += '\n- ';
-      else if (b) out += '\n';
-      if (n.tagName === 'TD' || n.tagName === 'TH') out += '';
-      n.childNodes.forEach(walk);
-      if (n.tagName === 'TD' || n.tagName === 'TH') out += '\t';
-      if (b && n.tagName !== 'LI' && n.tagName !== 'TR') out += '\n';
-    })(d.body);
+      if (!inCell && n.tagName === 'LI') out += '\n- ';
+      else if (b && !inCell) out += '\n';
+      n.childNodes.forEach(function (c) { walk(c, inCell || cell); });
+      if (cell) out += '\t';
+      if (b && !inCell && n.tagName !== 'LI' && n.tagName !== 'TR') out += '\n';
+    })(d.body, false);
     return out.replace(/^[ \t]+/gm, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '') + '\n';
   }
   function htmlToMd(s) {
@@ -820,7 +834,10 @@
   function textConv(from, to) {
     var fn = T[from + '>' + to];
     return function (file) {
-      return textSource(file).then(function (s) { return fn(s, file); }).then(function (out) {
+      return textSource(file).then(function (s) {
+        if (!s || !s.trim()) throw codedError(MSG_EMPTY_TEXT, 'EMPTY_TEXT');
+        return fn(s, file);
+      }).then(function (out) {
         var prefix = to === 'csv' ? '\uFEFF' : '';
         return { blob: textBlob(prefix + out, TEXT_MIME[to]), name: base(file.name) + '.' + TEXT_EXT[to] };
       }).catch(function (e) {
@@ -891,7 +908,7 @@
     var maxDim = o.ocrDim || 1800;
     var isPdf = /\.pdf$/i.test(file.name);
     var cancelled = false, worker = null, total = 0, done = 0, started = Date.now(), lastPage = Date.now();
-    var collected = [];
+    var collected = [], confSum = 0, confCount = 0;
     var settle = {};
     var p = new Promise(function (res, rej) { settle.res = res; settle.rej = rej; });
 
@@ -916,7 +933,11 @@
       if (!isPdf) {
         total = 1;
         return ocrCanvasFromImage(file, maxDim).then(function (c) {
-          return w.recognize(c).then(function (r) { c.width = 0; c.height = 0; return [r.data.text || '']; });
+          return w.recognize(c).then(function (r) {
+            c.width = 0; c.height = 0;
+            if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
+            return [r.data.text || ''];
+          });
         });
       }
       return openPdf(file).then(function (pdf) {
@@ -932,6 +953,7 @@
                 done = n;
                 var t = (r.data.text || '').replace(/\f/g, '\n').trim();
                 collected.push(t);
+                if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
                 var now = Date.now(), per = now - lastPage;
                 lastPage = now;
                 if (o.onPage) o.onPage(n, t, pdf.numPages, per);
@@ -947,7 +969,7 @@
     run.then(function (out) {
       if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
       if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
-      settle.res({ pages: out, partial: false });
+      settle.res({ pages: out, partial: false, conf: confCount ? confSum / confCount : null });
     }, function (e) {
       if (worker) { try { worker.terminate(); } catch (x) {} worker = null; }
       if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
@@ -959,19 +981,24 @@
       cancel: function () {
         if (cancelled) return;
         stop();
-        if (collected.length) settle.res({ pages: collected, partial: true });
+        if (collected.length) settle.res({ pages: collected, partial: true, conf: confCount ? confSum / confCount : null });
         else settle.rej(new Error(MSG_CANCEL));
       }
     };
   }
 
+  function ocrNote(r) {
+    if (r.partial) return 'ocr-partial';
+    if (r.conf !== null && r.conf !== undefined && r.conf < 50) return 'ocr-low';
+    return '';
+  }
   function ocrText(file, o) {
     var j = ocrJob(file, o);
     if (o && o.onJob) o.onJob(j);
     return j.promise.then(function (r) {
       var txt = r.pages.map(function (t) { return t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); }).filter(Boolean).join('\n\n');
       if (!txt) throw new Error(MSG_OCR_EMPTY);
-      return { blob: textBlob('\uFEFF' + txt), name: base(file.name) + '.ocr.txt', note: r.partial ? 'ocr-partial' : '' };
+      return { blob: textBlob('\uFEFF' + txt), name: base(file.name) + '.ocr.txt', note: ocrNote(r) };
     });
   }
 
@@ -988,7 +1015,7 @@
         if (paras.length) paras[paras.length - 1].pageEnd = true;
       });
       if (!paras.length) throw new Error(MSG_OCR_EMPTY);
-      return buildDocx(paras).then(function (b) { return { blob: b, name: base(file.name) + '.ocr.docx', note: r.partial ? 'ocr-partial' : '' }; });
+      return buildDocx(paras).then(function (b) { return { blob: b, name: base(file.name) + '.ocr.docx', note: ocrNote(r) }; });
     });
   }
 
@@ -1042,6 +1069,7 @@
       return (R[e] || []).map(function (t) { return { to: t.to, label: t.label, same: t.to === e }; });
     },
     convert: function (file, to, opts) {
+      if (!file || !file.size) return Promise.reject(codedError(MSG_EMPTY, 'EMPTY_FILE'));
       var e = norm(ext(file.name));
       var list = R[e] || [];
       for (var i = 0; i < list.length; i++) if (list[i].to === to) return list[i].fn(file, opts || {});

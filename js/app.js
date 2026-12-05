@@ -121,13 +121,17 @@
         var rm = el('span', 'fmeta'); rm.appendChild(el('bdi', 'rn', it.result.name)); rm.appendChild(document.createTextNode(' · ')); rm.appendChild(el('bdi', 'sz', fmtSize(it.result.blob.size))); r.appendChild(rm);
         var a = el('a', 'btn small primary', T('download')); a.href = it.url; a.download = it.result.name; r.appendChild(a);
         if (it.result.note) {
-          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : null;
+          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : null;
           if (key) r.appendChild(el('span', 'note', T(key)));
         }
         if (it.result.blob.size > it.file.size * 1.05 && /^(png|jpg|webp|bmp|svg)$/.test(FF.norm(FF.ext(it.file.name))) && FF.norm(FF.ext(it.file.name)) === it.to) r.appendChild(el('span', 'note', T('n_bigger')));
       } else if (it.state === 'error') {
         r.appendChild(el('span', 'st bad', '✕ ' + T('failed')));
-        r.appendChild(el('span', 'note', it.error));
+        var parts = String(it.error || '').split(' / ');
+        var a1 = el('div', 'note', parts[0]); a1.setAttribute('dir', 'rtl'); r.appendChild(a1);
+        if (parts.length > 1) {
+          var a2 = el('div', 'note', parts.slice(1).join(' / ')); a2.setAttribute('dir', 'ltr'); a2.setAttribute('lang', 'en'); r.appendChild(a2);
+        }
         if (it.errorCode === 'IMAGE_PDF') {
           [['ocr-docx', T('ocrToWord')], ['ocr-txt', T('ocrToTxt')]].forEach(function (p) {
             var ob = el('button', 'btn small primary', p[1]); ob.type = 'button';
