@@ -18,7 +18,7 @@ Live: https://josam999.github.io/fileforge/
 | TXT / Markdown / HTML / JSON / CSV | any of the other four text formats |
 | TXT | PDF |
 | PowerPoint (.pptx) | PDF (one page per slide, the slide's own size) |
-| TIFF (.tif/.tiff), single or multi-page | PDF, PNG, JPG (multi-page images arrive as a ZIP) |
+| TIFF (.tif/.tiff), single or multi-page | PDF, PNG, JPG (multi-page images arrive as a ZIP), OCR to TXT or Word |
 | OpenDocument Text (.odt) and Rich Text (.rtf) | PDF, TXT |
 
 No video and no audio.
@@ -33,7 +33,7 @@ Five tools that work on PDFs directly, in a separate section of the page:
 | دمج PDF / Merge | Add several PDFs, put them in the order you want, get one file. Text from normal PDFs stays selectable. |
 | تقسيم PDF / Split | Type page ranges (1-3,5,8) or take one file per page. More than one output arrives as a ZIP. |
 | ضغط PDF / Compress | Redraws the pages as images at a chosen quality (30-90). Always shows the size before and after. |
-| حماية بكلمة سر / Password protect | Type a password; the new PDF asks for it when opened. Real encryption, done in the browser. |
+| حماية بكلمة سر / Password protect | Type a password; the new PDF asks for it when opened. Real encryption, done in the browser: AES-256 by default, RC4-128 if you need a very old reader. |
 | إزالة كلمة السر / Remove password | Type the password you already know and get an unlocked copy. |
 | ترقيم الصفحات / Page numbers | Numbers on every page, top or bottom, left, centre or right, with a starting number, three styles, and Arabic-Indic digits if wanted. |
 | علامة مائية / Watermark | Your text drawn diagonally across every page, with adjustable opacity and size. |
@@ -116,9 +116,14 @@ Not carried over, and named in the result note: SmartArt and diagrams, embedded 
 
 ## Password protect and remove
 
-Protecting writes a real encrypted PDF using the PDF Standard Security Handler (RC4 128-bit, revision 3), the scheme most PDF writers still produce. The file asks for the password in any reader; without it the pages cannot be read. The password is never stored or sent anywhere, and the page says so: whoever loses it cannot open the file.
+Protecting writes a real encrypted PDF using the PDF Standard Security Handler, with two choices:
 
-Removing a password works only when you know it. The site never guesses, never tries a list of common passwords and never brute-forces: a document whose password is unknown cannot be opened here, and the page says that plainly. It reads RC4 (40 and 128-bit), AES-128 (revision 4) and AES-256 (revisions 5 and 6), and writes a genuinely unencrypted file: the text stays text, the Arabic stays intact and nothing is redrawn as an image.
+- **AES-256 (revision 6), the default.** The strongest encryption PDF has, and what every modern reader (Chrome, Edge, Firefox, Acrobat, Preview, Adobe Reader, Foxit, phone viewers) opens. The file key is random 32 bytes; the password only unlocks it, and the owner password is kept separately.
+- **RC4-128 (revision 3).** The older scheme, offered only for a very old device or program. It opens everywhere, and it is weaker; the page says so in Arabic and English when it is chosen.
+
+The file asks for the password in any reader; without it the pages cannot be read. The password is never stored or sent anywhere, and the page says so: whoever loses it cannot open the file.
+
+Removing a password works on both schemes (it reads RC4 40/128, AES-128, AES-256 revisions 5 and 6), and only when you know it. The site never guesses, never tries a list of common passwords and never brute-forces: a document whose password is unknown cannot be opened here, and the page says that plainly. It reads RC4 (40 and 128-bit), AES-128 (revision 4) and AES-256 (revisions 5 and 6), and writes a genuinely unencrypted file: the text stays text, the Arabic stays intact and nothing is redrawn as an image.
 
 ## Page numbers and watermark
 
@@ -128,7 +133,7 @@ Page numbers sit in the margin at the chosen corner or centre, 16 points in from
 
 ## TIFF, ODT and RTF
 
-Browsers cannot open a TIFF in an image tag, so the file is read here instead: the strips, their compression and their colour layout are read from the TIFF itself and handed to the PDF renderer the browser already has. That covers what scanners and image editors actually write: uncompressed, LZW, PackBits, Deflate, CCITT G3 and CCITT G4 (the fax compression most scanned documents use), 1-bit, 8-bit grey, 16-bit grey, RGB, palette, and multi-page files. A multi-page TIFF becomes a multi-page PDF, or one image per page in a ZIP.
+Browsers cannot open a TIFF in an image tag, so the file is read here instead: the strips, their compression and their colour layout are read from the TIFF itself and handed to the PDF renderer the browser already has. That covers what scanners and image editors actually write: uncompressed, LZW, PackBits, Deflate, CCITT G3 and CCITT G4 (the fax compression most scanned documents use), 1-bit, 8-bit grey, 16-bit grey, RGB, palette, and multi-page files. A multi-page TIFF becomes a multi-page PDF, or one image per page in a ZIP, and a scanned TIFF can go straight to text through OCR (page by page, with progress and a cancel button, the same as a scanned PDF).
 
 ODT is read from `content.xml` inside the file: headings, paragraphs, bold and italic from the automatic styles, lists, tables with column spans and links, then rendered through the same path as HTML to PDF. RTF is read with its own parser: character escapes including `\uN` and code-page bytes (Arabic comes through correctly), bold, italic, underline, paragraph and line breaks, and the font, colour and style tables are skipped rather than printed. Both also give a clean TXT.
 
@@ -138,16 +143,19 @@ Measured with the CPU throttled 6x and the network at 400 kbps with 400 ms laten
 
 | Case | Time |
 |---|---|
-| First load of the page (14 requests, 308 KB total) | 9.8 s |
-| Word to PDF (Arabic, 1 page) | 0.98 s |
+| First load of the page (14 requests, 309 KB total) | 9.7 s |
+| Word to PDF (Arabic, 1 page) | 1.0 s |
 | Excel to PDF (Arabic, 1 sheet) | 1.0 s |
-| PowerPoint to PDF (3 slides with a chart) | 0.5 s |
-| TIFF (G4 scan) to PDF | 0.63 s |
+| PowerPoint to PDF (3 slides with a chart) | 0.49 s |
+| TIFF (G4 scan) to PDF | 0.58 s |
 | PNG to JPG | 0.07 s |
 | ODT to TXT | 0.04 s |
-| RTF to TXT | 0.03 s |
-| Image OCR to TXT (engine included) | 2.2 s |
-| 12 images to one PDF | 0.08 s |
-| The same Word file to PDF six times in a row | 0.15-0.23 s each, same size every time |
+| RTF to TXT | 0.04 s |
+| Image OCR to TXT (engine included) | 2.0 s |
+| TIFF (G4 scan) OCR to TXT | 2.2 s |
+| 12 images to one PDF | 0.07 s |
+| The same Word file to PDF six times in a row | 0.20-0.24 s each, 53,852 bytes every time |
 
-The first load is the slowest part, and most of those 9.8 seconds is the 400 ms latency multiplied by 14 requests. The libraries are loaded lazily, so opening the page does not pull the PDF renderer, the spreadsheet reader or the OCR engine; each comes down the first time a conversion needs it.
+A bulk run of 418 conversions (185 different input-to-target combinations over 40 real files, three rounds of the same 20 files back to back, three batches of 12 images at once, 20 files converted in parallel, and the malformed-input cases) finished with no unexpected failure. The only refusals were the correct ones: scanned PDFs asked for OCR instead of pretending to extract text, and an HTML file with no table refused to become a CSV. The same file converted three times gave a byte-identical result every time. Median conversion was 176 ms; OCR of a dense scan is the slowest case, a few seconds per page.
+
+The first load is the slowest part, and most of those 9.7 seconds is the 400 ms latency multiplied by 14 requests. The libraries are loaded lazily, so opening the page does not pull the PDF renderer, the spreadsheet reader or the OCR engine; each comes down the first time a conversion needs it.
