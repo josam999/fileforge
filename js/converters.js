@@ -1116,6 +1116,118 @@
     });
   }
 
+  /* ---------- HTML to PDF ---------- */
+  var MSG_HTML_EMPTY = 'ملف HTML هذا لا يحتوي على محتوى مرئي، فلا شيء لتحويله إلى PDF. / This HTML file has no visible content, so there is nothing to turn into a PDF.';
+  var MSG_HTML_BIG = 'الصفحة طويلة جدًا (أكثر من 150 صفحة) ولا يمكن تحويلها بأمان داخل المتصفح. / The page is too long (over 150 pages) to convert safely in the browser.';
+  function htmlToPdf(file, o) {
+    return readText(file).then(function (src) {
+      if (!src.trim()) throw codedError(MSG_EMPTY_TEXT, 'EMPTY_TEXT');
+      var d = htmlDoc(src), info = { external: 0, scripts: 0 };
+      // the file is only parsed, never run: scripts, frames and event handlers are dropped
+      d.querySelectorAll('script').forEach(function (e) { info.scripts++; e.remove(); });
+      d.querySelectorAll('noscript,iframe,object,embed,meta[http-equiv],base,form input[type=hidden]').forEach(function (e) { e.remove(); });
+      d.querySelectorAll('link[rel~=stylesheet]').forEach(function (e) { info.external++; e.remove(); });
+      d.querySelectorAll('*').forEach(function (e) {
+        Array.prototype.slice.call(e.attributes).forEach(function (a) { if (/^on/i.test(a.name)) e.removeAttribute(a.name); });
+      });
+      d.querySelectorAll('img').forEach(function (im) {
+        var s = im.getAttribute('src') || '';
+        if (!/^data:image\//i.test(s)) {
+          info.external++;
+          var sp = d.createElement('span'); sp.textContent = '[' + (im.getAttribute('alt') || 'image') + ']'; sp.style.cssText = 'color:#777;font-style:italic';
+          im.replaceWith(sp);
+        } else { im.removeAttribute('srcset'); }
+      });
+      d.querySelectorAll('source,video,audio,canvas,svg image').forEach(function (e) { e.remove(); });
+      if (!d.body || !d.body.textContent.trim() && !d.body.querySelector('img,table,hr')) throw codedError(MSG_HTML_EMPTY, 'EMPTY_TEXT');
+      var css = Array.prototype.map.call(d.querySelectorAll('style'), function (s) { return s.textContent; }).join('\n');
+      d.querySelectorAll('style').forEach(function (e) { e.remove(); });
+      css = css.replace(/@import[^;]*;/g, '').replace(/url\(\s*(['"]?)(?!data:)[^)]*\)/gi, 'none');
+      css = css.replace(/(^|[\s,{};>+~])(html|body)(?![\w-])/g, '$1.ffb').replace(/@media\s+print/g, '@media never');
+      var htmlEl = d.documentElement, bodyEl = d.body;
+      var dir = bodyEl.getAttribute('dir') || htmlEl.getAttribute('dir') || '';
+      var lang = bodyEl.getAttribute('lang') || htmlEl.getAttribute('lang') || '';
+      var text = bodyEl.textContent;
+      if (!dir) dir = isRTLText(text) ? 'rtl' : 'ltr';
+      d.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,td,th,blockquote,dd,dt,caption,figcaption').forEach(function (e) { if (!e.hasAttribute('dir')) e.setAttribute('dir', 'auto'); });
+      var extra = (bodyEl.getAttribute('style') || '') + ';' + (htmlEl.getAttribute('style') || '');
+      var bg = bodyEl.getAttribute('bgcolor') || htmlEl.getAttribute('bgcolor');
+      var cls = (bodyEl.getAttribute('class') || '') + ' ' + (htmlEl.getAttribute('class') || '');
+      var base0 = '.ffb{' + DOC_CSS + 'margin:0;padding:8px;box-sizing:border-box;overflow-wrap:break-word;word-wrap:break-word}.ffb table{border-collapse:separate}.ffb img{max-width:100%;height:auto}.ffb pre{white-space:pre-wrap}';
+      var wrapStart = '<div class="ffb ' + esc(cls.trim()) + '" dir="' + esc(dir) + '"' + (lang ? ' lang="' + esc(lang) + '"' : '') + ' style="' + esc(extra + (bg ? ';background:' + bg : '')) + '">';
+      var inner = wrapStart + bodyEl.innerHTML + '</div>';
+      var styleTag = '<style>' + base0.replace(/</g, '') + '\n' + css.replace(/<\/style/gi, '') + '</style>';
+      // measure in a sandboxed frame (scripts off): same markup that is drawn later
+      return new Promise(function (res, rej) {
+        var fr = document.createElement('iframe');
+        fr.setAttribute('sandbox', 'allow-same-origin');
+        fr.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + PAGE_W + 'px;height:1000px;border:0;visibility:hidden';
+        fr.onload = function () {
+          try {
+            var cd = fr.contentDocument, w = cd && cd.querySelector('.ffb');
+            if (!w) return; // the empty initial document fires load first
+            // the wrapper width is the page width unless the content is wider: then scale it down to fit
+            var sw = Math.max(w.scrollWidth, PAGE_W), k = Math.min(1, PAGE_W / sw);
+            if (k < 1) { cd.body.style.width = sw + 'px'; fr.style.width = sw + 'px'; }
+            var wrect = w.getBoundingClientRect(), H = Math.max(w.scrollHeight, wrect.height), cands = [];
+            cd.querySelectorAll('.ffb p,.ffb h1,.ffb h2,.ffb h3,.ffb h4,.ffb h5,.ffb h6,.ffb li,.ffb tr,.ffb img,.ffb pre,.ffb blockquote,.ffb figure,.ffb hr,.ffb dt,.ffb dd').forEach(function (e) {
+              var r = e.getBoundingClientRect();
+              if (r.height <= 0) return;
+              var bottom = r.bottom;
+              if (/^H[1-6]$/.test(e.tagName)) { var nx = e.nextElementSibling; if (nx) { var nr = nx.getBoundingClientRect(); if (nr.height > 0 && nr.bottom - r.top < PAGE_H * 0.5) bottom = nr.bottom; } }
+              cands.push({ t: r.top - wrect.top, b: bottom - wrect.top });
+            });
+            var bgc = cd.defaultView.getComputedStyle(w).backgroundColor;
+            var ink = (bgc && !/rgba\(.*,\s*0\)|transparent/.test(bgc)) ? bgc : '#ffffff';
+            fr.remove();
+            res({ H: H, k: k, sw: sw, cands: cands, bg: ink, off: wrect.top });
+          } catch (e) { fr.remove(); rej(e); }
+        };
+        document.body.appendChild(fr);
+        fr.srcdoc = '<!DOCTYPE html><html><head><meta charset="utf-8">' + styleTag + '</head><body style="margin:0">' + inner + '</body></html>';
+      }).then(function (m) {
+        if (m.H < 4) throw codedError(MSG_HTML_EMPTY, 'EMPTY_TEXT');
+        var SL = PAGE_H / m.k, breaks = [0], y0 = 0, guard = 0;
+        while (y0 + SL < m.H - 1 && guard++ < 400) {
+          var y = y0 + SL, moved = true, n = 0;
+          while (moved && n++ < 50) {
+            moved = false;
+            for (var i = 0; i < m.cands.length; i++) {
+              var c = m.cands[i];
+              if (c.t < y - 0.5 && c.b > y + 0.5 && (c.b - c.t) < SL * 0.6 && c.t > y0 + SL * 0.25) { y = c.t; moved = true; }
+            }
+          }
+          breaks.push(y); y0 = y;
+        }
+        if (breaks.length > 150) throw codedError(MSG_HTML_BIG, 'TOO_BIG');
+        var W = 794, Hh = 1123, out = [], chain = Promise.resolve();
+        var xmlFix = function (s) { return s; };
+        var tmp = document.createElement('div'); tmp.innerHTML = styleTag + inner;
+        var xml = new XMLSerializer().serializeToString(tmp);
+        breaks.forEach(function (y, pi) {
+          chain = chain.then(function () {
+            var cw = m.sw, top = -(y + m.off) * m.k, nextY = pi + 1 < breaks.length ? breaks[pi + 1] : m.H + 1, clipH = Math.min(PAGE_H, Math.ceil((nextY - y) * m.k) + 1);
+            var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + Hh + '"><rect width="100%" height="100%" fill="' + m.bg + '"/><foreignObject x="' + PAD_X + '" y="' + PAD_Y + '" width="' + PAGE_W + '" height="' + PAGE_H + '">' +
+              '<div xmlns="http://www.w3.org/1999/xhtml" style="width:' + PAGE_W + 'px;height:' + clipH + 'px;overflow:hidden;position:relative">' +
+              '<div style="position:absolute;left:0;top:' + top + 'px;width:' + cw + 'px;transform:scale(' + m.k + ');transform-origin:0 0">' + xml.replace(/^<div[^>]*>/, '').replace(/<\/div>$/, '') + '</div></div></foreignObject></svg>';
+            return svgToCanvas(svg, W, Hh, 1.8).then(function (c) {
+              return canvasBlob(c, 'image/jpeg', 0.9).then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
+                out.push({ w: c.width, h: c.height, data: new Uint8Array(ab) });
+                c.width = c.height = 0;
+                if (o.onProgress) o.onProgress((pi + 1) / breaks.length);
+              });
+            });
+          });
+        });
+        return chain.then(function () {
+          var r = { blob: buildPdfFromJpegs(out), name: base(file.name) + '.pdf', note: 'pdf-raster', stats: { pages: out.length, scale: m.k, external: info.external, scripts: info.scripts } };
+          if (info.external || info.scripts) r.noteText = 'ملاحظة: ' + (info.external ? 'الصور والأنماط الخارجية (' + info.external + ') لا تُحمّل لأن الملف يُحوَّل داخل المتصفح بلا اتصال بالمواقع. ' : '') + (info.scripts ? 'تم تجاهل السكربتات (' + info.scripts + ').' : '') + ' / Note: ' + (info.external ? info.external + ' external image(s) or stylesheet(s) were not loaded, because the file is converted inside your browser without fetching other sites. ' : '') + (info.scripts ? info.scripts + ' script(s) were ignored.' : '');
+          return r;
+        });
+      });
+    });
+  }
+
   function pdfToImages(fmt) {
     return function (file, o) {
       var scale = o.pdfScale || 2;
@@ -2139,6 +2251,7 @@
     });
   });
 
+  add('html', 'pdf', 'PDF', htmlToPdf);
   var ALIASES = { jpeg: 'jpg', htm: 'html', markdown: 'md', text: 'txt' };
   function norm(e) { return ALIASES[e] || e; }
 
