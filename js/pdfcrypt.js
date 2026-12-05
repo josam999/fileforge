@@ -491,6 +491,99 @@
     }).then(function (k) { return k.subarray(0, 32); });
   }
 
+  /* ---------------- AES-256 writing (V5 / R6) ---------------- */
+  function permsBlock(perm) {
+    var b = new Uint8Array(16);
+    b[0] = perm & 0xff; b[1] = (perm >> 8) & 0xff; b[2] = (perm >> 16) & 0xff; b[3] = (perm >> 24) & 0xff;
+    b[4] = 0xff; b[5] = 0xff; b[6] = 0xff; b[7] = 0xff;
+    b[8] = 0x54; b[9] = 0x61; b[10] = 0x64; b[11] = 0x62;
+    b.set(rnd(4), 12);
+    return b;
+  }
+
+  function walkEncrypt(node, key) {
+    if (node == null) return Promise.resolve(node);
+    if (Array.isArray(node)) {
+      return node.reduce(function (chain, item, idx) {
+        return chain.then(function () {
+          return walkEncrypt(item, key).then(function (v) { node[idx] = v; });
+        });
+      }, Promise.resolve()).then(function () { return node; });
+    }
+    if (node.__str) {
+      return aesEncrypt(key, node.__str).then(function (e) { return { __str: e }; });
+    }
+    if (typeof node === 'object' && !node.__ref && !node.__name && !node.__kw) {
+      var keys = Object.keys(node);
+      return keys.reduce(function (chain, k) {
+        return chain.then(function () {
+          return walkEncrypt(node[k], key).then(function (v) { node[k] = v; });
+        });
+      }, Promise.resolve()).then(function () { return node; });
+    }
+    return Promise.resolve(node);
+  }
+
+  function protectAes256(bytes, opts) {
+    var userPw = opts.userPassword || '';
+    var ownerPw = opts.ownerPassword || userPw;
+    var perm = typeof opts.permissions === 'number' ? opts.permissions : -1065;
+    var doc = parseObjects(bytes);
+    if (!doc.objs.length) throw new Error('BADPDF');
+    var id0 = rnd(16);
+    var pw = strBytes(userPw), opw = strBytes(ownerPw);
+    var vs = rnd(8), ks = rnd(8), ovs = rnd(8), oks = rnd(8);
+    var fileKey = rnd(32);
+    var zero = new Uint8Array(16);
+    var empty = new Uint8Array(0);
+    var encNum = doc.objs.reduce(function (a, o) { return Math.max(a, o.num); }, 0) + 1;
+    // Algorithm 8 / 9: /U and /O carry their own salts; the file key is random and
+    // travels in /UE and /OE, encrypted with a key derived from each password.
+    return hash2B(pw, vs, empty).then(function (uh) {
+      var U = new Uint8Array(48); U.set(uh); U.set(vs, 32); U.set(ks, 40);
+      return hash2B(opw, ovs, U).then(function (oh) {
+        var O = new Uint8Array(48); O.set(oh); O.set(ovs, 32); O.set(oks, 40);
+        return hash2B(pw, ks, empty).then(function (kU) {
+          return aesCbcNoPad(kU, zero, fileKey).then(function (UE) {
+            return hash2B(opw, oks, U).then(function (kO) {
+              return aesCbcNoPad(kO, zero, fileKey).then(function (OE) {
+                return aesCbcNoPad(fileKey, zero, permsBlock(perm)).then(function (Perms) {
+                  var encObj = {
+                    Filter: { __name: 'Standard' },
+                    V: 5, R: 6, Length: 256, P: perm,
+                    O: { __str: O }, U: { __str: U },
+                    OE: { __str: OE }, UE: { __str: UE }, Perms: { __str: Perms },
+                    CF: { StdCF: { CFM: { __name: 'AESV3' }, AuthEvent: { __name: 'DocOpen' }, Length: 32 } },
+                    StmF: { __name: 'StdCF' }, StrF: { __name: 'StdCF' }
+                  };
+                  var chain = Promise.resolve();
+                  doc.objs.forEach(function (o) {
+                    if (o.value && o.value.Type && o.value.Type.__name === 'XRef') { o.skipWrite = true; return; }
+                    chain = chain.then(function () {
+                      return walkEncrypt(o.value, fileKey).then(function () {
+                        if (o.stream && o.stream.length) {
+                          return aesEncrypt(fileKey, o.stream).then(function (e) { o.stream = e; });
+                        }
+                      });
+                    });
+                  });
+                  return chain.then(function () {
+                    var trailer = { Root: doc.trailer.Root, Info: doc.trailer.Info, ID: [{ __str: id0 }, { __str: id0 }], Encrypt: { __ref: encNum, gen: 0 } };
+                    if (!trailer.Root) {
+                      doc.objs.forEach(function (o) { if (o.value && o.value.Type && o.value.Type.__name === 'Catalog') trailer.Root = { __ref: o.num, gen: o.gen || 0 }; });
+                    }
+                    doc.objs.push({ num: encNum, gen: 0, value: encObj, stream: null });
+                    return buildPdf(doc, { trailer: trailer, encryptNum: encNum });
+                  });
+                });
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+
   function decryptFileKey(pw, enc, id0) {
     var V = numOf(enc.V, 1), R = numOf(enc.R, 2);
     if (V >= 5) {
@@ -693,6 +786,7 @@
   /* ---------------- protect ---------------- */
   function protect(bytes, opts) {
     opts = opts || {};
+    if (opts.aes256) return protectAes256(bytes, opts);
     var userPw = opts.userPassword || '';
     var ownerPw = opts.ownerPassword || userPw;
     var perm = typeof opts.permissions === 'number' ? opts.permissions : -1;
@@ -788,7 +882,7 @@
     } catch (e) { return false; }
   }
 
-  var API = { protect: protect, unlock: unlock, isEncrypted: isEncrypted, _parse: parseObjects, _md5: md5, _rc4: rc4 };
+  var API = { protect: protect, unlock: unlock, isEncrypted: isEncrypted, _parse: parseObjects, _md5: md5, _rc4: rc4, _hash2B: hash2B };
   global.PDFCrypt = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);
