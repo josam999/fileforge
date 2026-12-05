@@ -11,6 +11,7 @@ Live: https://josam999.github.io/fileforge/
 |---|---|
 | PDF | TXT, Word (.docx), Excel (.xlsx, tables only), PNG, JPG (one image per page, zipped), OCR to TXT or Word |
 | Word (.docx) | PDF, TXT, HTML |
+| Excel (.xlsx/.xls) and CSV | PDF (table, header repeated on every page), CSV, JSON |
 | Excel (.xlsx, .xls) | CSV, JSON (one CSV per sheet, zipped) |
 | PNG / JPG / WEBP / BMP / SVG | PNG, JPG, WEBP, BMP, SVG, with quality and size controls (same format = compress) |
 | PNG / JPG / WEBP / BMP | OCR to TXT or Word (Arabic + English) |
@@ -77,3 +78,8 @@ Open http://localhost:8000. There is no build step.
 pdf-lib (MIT), pdf.js 3.11.174 (Apache-2.0; the worker has a small patch so the Arabic lam-alef ligature is not reversed), mammoth 1.x (BSD-2), SheetJS community edition 0.18.5 (Apache-2.0), fflate (MIT), marked (MIT), tesseract.js 6.0.1 and tesseract.js-core 6.1.2 (Apache-2.0), Tesseract language data `ara` and `eng` from tessdata_fast (Apache-2.0). Font: Tajawal (OFL).
 
 MIT licensed.
+
+
+## Excel / CSV to PDF
+
+Every sheet becomes a clean table: header row repeated on each page, columns sized to the content, long text wrapped, A4 portrait or landscape (and a smaller font down to 6 pt) chosen so nothing is cut off. Arabic tables (detected from the text) are laid out right-to-left with the first column on the right. Dates and numbers print as formatted in the file. The pages are images (same as Word to PDF), so text in the PDF cannot be selected. Cell colors, fonts, merged cells and charts are not carried over. Over 400 pages is refused, and a table too wide for any page size is refused with a message.
