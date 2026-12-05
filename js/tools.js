@@ -206,8 +206,8 @@
         var lvlEl = document.getElementById('tProtLevel');
         job = FF.tools.protectPdf(files[0], { password: ppw, level: lvlEl ? lvlEl.value : 'aes', onProgress: p });
       } else if (tool === 'unlock') {
+        // Empty is a real attempt: owner-password-only files have an empty user password.
         var upw = document.getElementById('tUnlockPw').value || '';
-        if (!upw) { btn.disabled = false; note(tool, t('t_needpw'), 'bad'); return; }
         job = FF.tools.unlockPdf(files[0], { password: upw, onProgress: p });
       } else if (tool === 'numbers') {
         job = FF.tools.addPageNumbers(files[0], {
