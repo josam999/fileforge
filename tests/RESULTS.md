@@ -286,3 +286,37 @@ Real .html files converted in a real browser, the PDF pages rendered and looked 
 | Empty body | refused with a bilingual message |
 
 Not covered: JavaScript-built pages, print CSS, web fonts, very long pages (limit 150 pages), real phone.
+
+## Full-site test (ff-2026-12-05-9)
+
+Every conversion and every PDF tool run against the live site (https://josam999.github.io/fileforge/), in a real Chrome, with real Arabic and English files, and every output opened and looked at. 14 input types (pdf, docx, xlsx, xls, csv, txt, md, html, json, png, jpg, webp, bmp, svg), 129 conversion runs, 128 files produced.
+
+| Area | Result |
+|---|---|
+| PDF -> TXT / Word / Excel / PNG / JPG, 1-page Arabic table PDF, 3-page mixed PDF (Arabic Word, English Word, Arabic table) | pass: text in reading order, table rebuilt in Word (1 table) and Excel (numbers as numbers, dates as dates), 3 pages to PNG/JPG as a ZIP of 3 files |
+| Scanned PDF (Arabic, English) -> TXT / Word (OCR) | pass for headings and body text; the table rows were dropped, see the OCR note below |
+| DOCX -> PDF / TXT / HTML / Markdown, Arabic (bidi table, bold, italic, link, lists) and English | pass after the table fix below |
+| XLSX / XLS -> PDF / CSV / JSON, Arabic (2 sheets, 71 rows, dates) and English | pass: CSV for a multi-sheet workbook arrives as a ZIP with one file per sheet, dates as yyyy-mm-dd, numbers unquoted |
+| CSV -> PDF / TXT / MD / HTML / JSON, Arabic and English | pass |
+| TXT / MD / HTML / JSON -> the other text formats | pass; html -> csv is refused when the page has no `<table>`, with a bilingual message |
+| PNG / JPG / WEBP / BMP / SVG -> each other format, Arabic image and English image | pass, 22 pairs; same format gives `-compressed`, SVG output embeds the bitmap |
+| Images -> PDF (3 images, mixed formats) | pass: 3 pages, each page keeps its image's aspect ratio |
+| Merge (Arabic PDF + English PDF + 3-page PDF) | pass: 5 pages in the chosen order, text still selectable |
+| Split per page (3-page PDF) | pass: ZIP with 3 single-page PDFs |
+| Split by ranges (`1-2,3`) | pass: one PDF with the 3 pages in order (by design, per the tool text) |
+| Compress (Arabic 4-page sheet PDF, 916 KB; Arabic table PDF, 64 KB) | pass: 916 KB -> 375 KB, 64 KB -> 41 KB, pages still readable, text no longer selectable as the UI says |
+| Organize pages (3-page PDF, page 1 rotated 90, pages reordered 3,1,2) | pass: output order 3,1,2 with page 1 at 90 degrees |
+| Page UI: target list per file type, download, multi-file drop, unsupported file, invalid PDF | pass: correct target lists for 14 types, downloads open, an .mp4 is marked unsupported, a text file named .pdf gets the bilingual "not a valid PDF" message |
+| Language switch (Arabic <-> English), conversion matrix | pass: direction flips with the language, matrix matches the registry |
+| PWA: manifest, service worker, install prompt, offline | pass: manifest with 192 and 512 icons, service worker active and controlling, `beforeinstallprompt` fired, offline reload loads the app, a TXT -> MD conversion works offline, and OCR works offline after one online use |
+
+### Bugs found and fixed
+
+| Bug | Fix |
+|---|---|
+| Word tables ignored the column widths in the file and the right-to-left flag: an Arabic table came out narrow, auto-sized and stuck to the left margin (LibreOffice put the same table full width at the right). | The table grid (`w:tblGrid`) and `w:bidiVisual` are now read from `word/document.xml` and applied to the HTML the Word conversion builds: width from the grid, column proportions in a `colgroup`, `dir=rtl` and right alignment for a bidi table. Word -> PDF and Word -> HTML both use this, and Word -> TXT/Markdown output is byte-identical to before. |
+| The Tajawal font files were not precached, so an offline reload fell back to the system font. | The six font files are in the service worker shell list. |
+
+### OCR on tables (not fixed, stated as a limit)
+
+Tesseract misses table cells. On the same page rendered at 200 dpi, the site's OCR and the tesseract command line both returned the heading and the caption and dropped or garbled the table rows (`Branch [tes [Growin [pate`). A tight crop of just the table did not help. Body text and headings, Arabic and English, come out usable. The README and the page note now say tables are the weak part.
