@@ -800,6 +800,193 @@
     });
   }
 
+  /* ---------- Excel / CSV to PDF ---------- */
+  var MSG_NOSHEETDATA = 'لا توجد بيانات في هذا الملف، فلا شيء لتحويله إلى PDF. / There is no data in this file, so there is nothing to turn into a PDF.';
+  var MSG_TOOBIG = 'الجدول كبير جدًا (أكثر من 400 صفحة) ولا يمكن تحويله بأمان داخل المتصفح. قسّمه إلى ملفات أصغر وأعد المحاولة. / This table is too large (over 400 pages) to convert safely in the browser. Split it into smaller files and try again.';
+  function sheetRows(ws, isCsv) {
+    var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: true, dateNF: 'yyyy-mm-dd' });
+    var nc = 0, last = -1;
+    rows.forEach(function (r, i) {
+      for (var c = r.length - 1; c >= 0; c--) if (String(r[c]).trim() !== '') { nc = Math.max(nc, c + 1); last = i; break; }
+    });
+    rows = rows.slice(0, last + 1).map(function (r) { var o = []; for (var c = 0; c < nc; c++) o.push(r[c] === undefined || r[c] === null ? '' : String(r[c]).replace(/\r/g, '')); return o; });
+    // drop empty rows and empty columns in the middle: they only waste space
+    rows = rows.filter(function (r) { return r.some(function (v) { return v.trim() !== ''; }); });
+    var keep = [];
+    for (var c = 0; c < nc; c++) if (rows.some(function (r) { return r[c].trim() !== ''; })) keep.push(c);
+    return rows.map(function (r) { return keep.map(function (c) { return r[c]; }); });
+  }
+  var NUMLIKE = /^[\s(+-]*[$€£]?\s*[\d\u0660-\u0669][\d\u0660-\u0669,.\u066B\u066C\s]*%?\s*[)]?\s*(EGP|USD|SAR|AED|ج\.م|ر\.س|د\.إ)?$/;
+  var FONT_STACK = 'Tajawal, Tahoma, "Noto Naskh Arabic", Arial, sans-serif';
+  function layoutSheet(ctx, rows, rtl, orient, fs) {
+    var pw = orient === 'L' ? 1123 : 794, ph = orient === 'L' ? 794 : 1123;
+    var M = 36, cw = pw - 2 * M, padX = Math.max(3, fs * 0.45), padY = Math.max(2.5, fs * 0.38), lh = Math.round(fs * 1.45);
+    var nc = rows[0].length;
+    function mw(t, bold) { ctx.font = (bold ? '700 ' : '400 ') + fs + 'px ' + FONT_STACK; return ctx.measureText(t).width; }
+    var nat = [], minW = [];
+    for (var c = 0; c < nc; c++) {
+      var n = 0, m = 0;
+      rows.forEach(function (r, ri) {
+        var t = r[c], b = ri === 0;
+        t.split('\n').forEach(function (line) { n = Math.max(n, mw(line, b)); });
+        t.split(/\s+/).forEach(function (w) { m = Math.max(m, mw(w, b)); });
+      });
+      nat.push(n + 2 * padX); minW.push(Math.min(n, m) + 2 * padX);
+    }
+    var sumMin = minW.reduce(function (a, b) { return a + b; }, 0);
+    if (sumMin > cw) return null;
+    var sumNat = nat.reduce(function (a, b) { return a + b; }, 0), widths;
+    if (sumNat <= cw) widths = nat.slice();
+    else {
+      // start from the minimum widths and share the free space in proportion to how much each column wants
+      // water-filling: short columns keep their natural width, the free space goes to the long-text columns
+      widths = minW.slice();
+      var free = cw - sumMin, open = [];
+      for (var q = 0; q < nc; q++) if (nat[q] > widths[q] + 0.5) open.push(q);
+      while (open.length && free > 0.5) {
+        var share = free / open.length, still = [];
+        open.forEach(function (q) {
+          var need = nat[q] - widths[q];
+          if (need <= share) { widths[q] += need; free -= need; } else still.push(q);
+        });
+        if (still.length === open.length) { still.forEach(function (q) { widths[q] += share; }); free = 0; break; }
+        open = still;
+      }
+    }
+    var tot = widths.reduce(function (a, b) { return a + b; }, 0);
+    // a narrow table is centred in the page width, not stretched
+    function wrapCell(t, w, bold) {
+      var out = [];
+      t.split('\n').forEach(function (para) {
+        var words = para.split(/\s+/).filter(Boolean), cur = '';
+        if (!words.length) { out.push(''); return; }
+        words.forEach(function (wd) {
+          var test = cur ? cur + ' ' + wd : wd;
+          if (cur && mw(test, bold) > w - 2 * padX) { out.push(cur); cur = wd; } else cur = test;
+        });
+        out.push(cur);
+      });
+      return out;
+    }
+    var laid = rows.map(function (r, ri) {
+      var cells = r.map(function (t, c) { return wrapCell(t, widths[c], ri === 0); });
+      var lines = Math.max.apply(null, cells.map(function (x) { return x.length; }));
+      return { cells: cells, h: lines * lh + 2 * padY };
+    });
+    return { pw: pw, ph: ph, M: M, widths: widths, tot: tot, laid: laid, fs: fs, padX: padX, padY: padY, lh: lh, rtl: rtl };
+  }
+  function pickLayout(ctx, rows, rtl) {
+    var tries = [['P', 12], ['P', 11], ['P', 10], ['L', 11], ['L', 10], ['P', 9], ['L', 9], ['L', 8], ['P', 8], ['L', 7], ['L', 6.5], ['L', 6]];
+    for (var i = 0; i < tries.length; i++) { var L = layoutSheet(ctx, rows, rtl, tries[i][0], tries[i][1]); if (L) return L; }
+    return null;
+  }
+  function paginate(L, hasTitle) {
+    var top = L.M + (hasTitle ? 34 : 0), bottom = L.ph - L.M - 18, pages = [], cur = null, y;
+    var head = L.laid[0];
+    function newPage(first) { cur = { rows: [], title: first && hasTitle }; pages.push(cur); y = first && hasTitle ? top : L.M; if (!first || !hasTitle) y = L.M + 0; if (L.laid.length) { cur.rows.push({ i: 0, y: y }); y += head.h; } }
+    newPage(true);
+    for (var r = 1; r < L.laid.length; r++) {
+      var h = L.laid[r].h;
+      if (y + h > bottom && cur.rows.length > 1) newPage(false);
+      cur.rows.push({ i: r, y: y }); y += h;
+    }
+    return pages;
+  }
+  function drawPage(L, pg, pi, total, title, scale) {
+    var c = document.createElement('canvas');
+    c.width = Math.round(L.pw * scale); c.height = Math.round(L.ph * scale);
+    var ctx = c.getContext('2d');
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, L.pw, L.ph);
+    var x0 = (L.pw - L.tot) / 2, rtl = L.rtl, nc = L.widths.length;
+    var yOff = pg.title ? 34 : 0;
+    if (pg.title) {
+      ctx.fillStyle = '#14162b'; ctx.font = '700 ' + Math.round(L.fs * 1.5) + 'px ' + FONT_STACK;
+      ctx.direction = isRTLText(title) ? 'rtl' : 'ltr'; ctx.textAlign = isRTLText(title) ? 'right' : 'left'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText(title, isRTLText(title) ? L.pw - L.M : L.M, L.M + Math.round(L.fs * 1.4));
+    }
+    // column x positions: in an RTL table the first column is at the right
+    var xs = [], acc = 0;
+    for (var k = 0; k < nc; k++) { xs.push(acc); acc += L.widths[k]; }
+    function colX(k) { return rtl ? x0 + L.tot - xs[k] - L.widths[k] : x0 + xs[k]; }
+    pg.rows.forEach(function (pr, idx) {
+      var row = L.laid[pr.i], isHead = pr.i === 0, y = pr.y + (pg.title ? 0 : 0);
+      ctx.fillStyle = isHead ? '#e8eaf6' : (pr.i % 2 === 0 ? '#f6f7fb' : '#ffffff');
+      ctx.fillRect(x0, y, L.tot, row.h);
+      ctx.strokeStyle = '#c9cde0'; ctx.lineWidth = 0.6;
+      ctx.strokeRect(x0, y, L.tot, row.h);
+      for (var cc = 0; cc < nc; cc++) {
+        var cx = colX(cc), w = L.widths[cc];
+        if (cc > 0) { ctx.beginPath(); ctx.moveTo(cx, y); ctx.lineTo(cx, y + row.h); ctx.moveTo(cx + w, y); ctx.lineTo(cx + w, y + row.h); ctx.stroke(); }
+        var lines = row.cells[cc], raw = lines.join(' ');
+        var numeric = !isHead && NUMLIKE.test(raw.trim());
+        var cellRtl = AR.test(raw) ? true : (numeric ? false : rtl && !/[A-Za-z]/.test(raw));
+        ctx.fillStyle = isHead ? '#1c1f4a' : '#14162b';
+        ctx.font = (isHead ? '700 ' : '400 ') + L.fs + 'px ' + FONT_STACK;
+        ctx.textBaseline = 'alphabetic';
+        lines.forEach(function (ln, li) {
+          ctx.direction = cellRtl ? 'rtl' : 'ltr';
+          var ty = y + L.padY + li * L.lh + L.fs * 1.1;
+          // numbers sit at the right edge; text sits at the reading start of its own language
+          if (numeric) { ctx.textAlign = 'right'; ctx.fillText(ln, cx + w - L.padX, ty); }
+          else if (cellRtl) { ctx.textAlign = 'right'; ctx.fillText(ln, cx + w - L.padX, ty); }
+          else { ctx.textAlign = 'left'; ctx.fillText(ln, cx + L.padX, ty); }
+        });
+      }
+    });
+    ctx.direction = 'ltr'; ctx.textAlign = 'center'; ctx.fillStyle = '#8a8fa8'; ctx.font = '400 10px ' + FONT_STACK;
+    ctx.fillText(pi + ' / ' + total, L.pw / 2, L.ph - L.M / 2 + 4);
+    return c;
+  }
+  function sheetToPdf(file, o) {
+    var isCsv = ext(file.name) === 'csv';
+    var load = isCsv
+      ? libs.xlsx().then(function () { return readText(file); }).then(function (t) {
+          if (!t.trim()) throw codedError(MSG_EMPTY_TEXT, 'EMPTY_TEXT');
+          return XLSX.read(t.replace(/^\uFEFF/, ''), { type: 'string', raw: true });
+        })
+      : readWorkbook(file);
+    var fonts = (document.fonts && document.fonts.load) ? Promise.all([document.fonts.load('400 12px Tajawal', 'ع A1'), document.fonts.load('700 12px Tajawal', 'ع A1')]).catch(function () {}) : Promise.resolve();
+    return Promise.all([load, fonts]).then(function (res) {
+      var wb = res[0], probe = document.createElement('canvas').getContext('2d'), sheets = [];
+      wb.SheetNames.forEach(function (n) {
+        var rows = sheetRows(wb.Sheets[n], isCsv);
+        if (rows.length && rows[0].length) sheets.push({ name: n, rows: rows });
+      });
+      if (!sheets.length) throw codedError(MSG_NOSHEETDATA, 'EMPTY_TEXT');
+      var plans = sheets.map(function (s) {
+        var all = s.rows.map(function (r) { return r.join(' '); }).join(' ');
+        var rtl = isRTLText(all);
+        var L = pickLayout(probe, s.rows, rtl);
+        if (!L) throw new Error('الجدول عريض جدًا (كثير الأعمدة) ولا يتسع في صفحة، قلّل الأعمدة وأعد المحاولة. / The table is too wide (too many columns) to fit on a page. Reduce the columns and try again.');
+        var title = wb.SheetNames.length > 1 ? s.name : '';
+        return { L: L, pages: paginate(L, !!title), title: title, name: s.name };
+      });
+      var total = plans.reduce(function (a, p) { return a + p.pages.length; }, 0);
+      if (total > 400) throw codedError(MSG_TOOBIG, 'TOO_BIG');
+      var out = [], chain = Promise.resolve(), done = 0, small = 0;
+      plans.forEach(function (p) {
+        if (p.L.fs < 8) small++;
+        p.pages.forEach(function (pg, i) {
+          chain = chain.then(function () {
+            done++;
+            var c = drawPage(p.L, pg, done, total, p.title, 2);
+            return canvasBlob(c, 'image/jpeg', 0.9).then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
+              out.push({ w: c.width, h: c.height, data: new Uint8Array(ab), pw: p.L.pw * 0.75, ph: p.L.ph * 0.75 });
+              c.width = c.height = 0;
+              if (o.onProgress) o.onProgress(done / total);
+            });
+          });
+        });
+      });
+      return chain.then(function () {
+        var r = { blob: buildPdfFromJpegs(out), name: base(file.name) + '.pdf', note: 'pdf-raster', stats: { sheets: plans.map(function (p) { return { name: p.name, pages: p.pages.length, font: p.L.fs, landscape: p.L.pw > p.L.ph, rtl: p.L.rtl }; }), pages: total } };
+        if (small) r.noteText = 'الجدول عريض فاستُخدم خط صغير (أقل من 8) ليتسع في الصفحة. / The table is wide, so a small font (under 8 pt) was used to fit it on the page.';
+        return r;
+      });
+    });
+  }
+
   function pdfToImages(fmt) {
     return function (file, o) {
       var scale = o.pdfScale || 2;
@@ -1799,6 +1986,8 @@
   add('docx', 'txt', 'TXT', docxToText);
   add('docx', 'html', 'HTML', docxToHtml);
 
+  ['xlsx', 'xls'].forEach(function (e) { add(e, 'pdf', 'PDF', sheetToPdf); });
+  add('csv', 'pdf', 'PDF', sheetToPdf);
   ['xlsx', 'xls'].forEach(function (e) { add(e, 'csv', 'CSV', excelToCsv); add(e, 'json', 'JSON', excelToJson); });
 
   ['png', 'jpg', 'webp', 'bmp', 'svg'].forEach(function (from) {
