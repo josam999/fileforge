@@ -20,7 +20,7 @@ No video and no audio.
 
 ## PDF tools / أدوات PDF
 
-Four tools that work on PDFs directly, in a separate section of the page:
+Five tools that work on PDFs directly, in a separate section of the page:
 
 | Tool | What it does |
 |---|---|
@@ -28,6 +28,7 @@ Four tools that work on PDFs directly, in a separate section of the page:
 | دمج PDF / Merge | Add several PDFs, put them in the order you want, get one file. Text from normal PDFs stays selectable. |
 | تقسيم PDF / Split | Type page ranges (1-3,5,8) or take one file per page. More than one output arrives as a ZIP. |
 | ضغط PDF / Compress | Redraws the pages as images at a chosen quality (30-90). Always shows the size before and after. |
+| ترتيب الصفحات / Organize pages | See every page as a thumbnail, delete it, rotate it 90 degrees either way, or drag it to a new position, then download the new PDF. Thumbnails are drawn only as they scroll into view. |
 
 Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
 
