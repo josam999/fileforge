@@ -473,3 +473,21 @@ Bugs found and fixed in this batch:
 5. The placement box stayed hidden because it was never un-hidden, so the signature could not be dragged; it now appears as soon as a signature is typed or drawn.
 
 Known limit kept in the page: the flattened form cannot be edited after saving, and the Arabic values are an image over the field, not text inside it.
+
+## Encrypted PDF from the user's phone report (277-page scan, RC4, owner password only)
+
+The user's file: 6.9 MB, 277 pages, made by A-PDF Image To PDF, RC4, no print / no copy / no change, empty user password. On his phone it showed as one page and numbering and watermarks did nothing.
+
+| Case | Before | After |
+|---|---|---|
+| Page count reported by the pdf-lib tools | 1 (file could not really be parsed) | 277 |
+| Page numbers | produced a file that poppler could not open (no catalog) | 277 pages, number drawn in the margin of page 3, scan intact |
+| Watermark | same broken output | 277 pages, "مسودة" drawn diagonally on page 3 |
+| Sign a PDF | broken output | 277 pages, "سامي جو" on page 5, scan intact |
+| Remove password with an empty box | "type a password first" | works: 277 pages, unencrypted, renders |
+| A file with a real user password | — | bilingual message pointing to the Remove password tool |
+
+Two root causes:
+1. Every pdf-lib tool loaded encrypted files with `ignoreEncryption` and saved them again. pdf-lib copies encrypted bytes unchanged, so the saved PDF was corrupt (poppler: "Couldn't find trailer dictionary", "Catalog object is wrong type"), which is why numbering and watermarks looked like they did nothing. Files are now detected as encrypted on load and decrypted in the browser with the empty user password first (js/pdfcrypt.js), then edited normally. `unlockPdf` now accepts an empty password, because for these files the user password really is empty.
+2. The PDF writer in js/pdfcrypt.js wrote dictionary keys without escaping. This file carries a key named `Text - LOGO (Right-Bottom)`; written raw it produced `/Text - LOGO (Right-Bottom)` and every reader rejected the object ("Dictionary key must be a name object"). Keys are now escaped as `#20`-style names. This also fixes Remove password for any file with such keys.
+3. Also fixed: `pdfPagesReady` caught load errors with `pdfLibFail` in a way that resolved with an Error object instead of rejecting, so callers received a non-document and threw "doc.getPages is not a function". It now rejects with the coded bilingual error, and a document with no readable pages is refused instead of being reported as one page.
