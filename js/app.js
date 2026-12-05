@@ -1,0 +1,183 @@
+(function () {
+  'use strict';
+  var $ = function (s) { return document.querySelector(s); };
+  var lang = localStorage.getItem('ff-lang') || ((navigator.language || '').toLowerCase().indexOf('ar') === 0 ? 'ar' : 'ar');
+  var items = []; var uid = 0;
+  var T = function (k) { return I18N[lang][k] || k; };
+
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.querySelectorAll('[data-i18n]').forEach(function (e) { e.textContent = T(e.getAttribute('data-i18n')); });
+    $('#langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
+    document.title = lang === 'ar' ? 'FileForge | محول الملفات داخل المتصفح' : 'FileForge | In-browser file converter';
+    renderMatrix(); renderAll();
+  }
+
+  function fmtSize(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  }
+  function label(t) { return t.same ? (t.to === 'html' || true ? T('compress') + ' ' + t.label : t.label) : t.label; }
+
+  function renderMatrix() {
+    var groups = [
+      ['g_pdf', ['pdf']], ['g_docx', ['docx']], ['g_xls', ['xlsx']], ['g_img', ['png', 'jpg', 'webp', 'bmp', 'svg']],
+      ['g_txt', ['txt', 'md', 'html', 'json', 'csv']]
+    ];
+    var h = '';
+    groups.forEach(function (g) {
+      var rows = g[1].map(function (e) {
+        var to = (FF.registry[e] || []).filter(function (t) { return t.to !== e; }).map(function (t) { return t.label; });
+        return '<span>' + e.toUpperCase() + ' → ' + to.join(', ') + '</span>';
+      });
+      h += '<div class="mrow"><b>' + T(g[0]) + '</b>' + rows.join('<br>') + '</div>';
+    });
+    $('#matrix').innerHTML = h;
+  }
+
+  function updateOpts() {
+    var q = false, w = false, s = false;
+    items.forEach(function (it) {
+      var e = FF.norm(FF.ext(it.file.name));
+      if (/^(png|jpg|webp|bmp|svg)$/.test(e)) { w = true; if (/^(jpg|webp)$/.test(it.to) || (e === 'png' && it.to === 'png')) q = true; if (it.to === 'jpg' || it.to === 'webp') q = true; }
+      if (e === 'pdf' && (it.to === 'png' || it.to === 'jpg')) { s = true; if (it.to === 'jpg') q = true; }
+    });
+    $('#optQ').hidden = !q; $('#optW').hidden = !w; $('#optS').hidden = !s;
+    $('#opts').hidden = !(q || w || s);
+  }
+
+  function addFiles(list) {
+    Array.prototype.forEach.call(list, function (f) {
+      var t = FF.targetsFor(f.name);
+      var it = { id: ++uid, file: f, targets: t, to: t.length ? (t[0].to) : null, state: 'idle', progress: 0 };
+      // sensible default for images: avoid "same format" first
+      if (t.length) { var nonSame = t.filter(function (x) { return !x.same; }); if (nonSame.length) it.to = nonSame[0].to; }
+      items.push(it);
+    });
+    renderAll();
+  }
+
+  function renderAll() {
+    var ul = $('#list'); ul.innerHTML = '';
+    $('#listWrap').hidden = !items.length;
+    items.forEach(function (it) { ul.appendChild(renderItem(it)); });
+    updateOpts();
+    var hasDone = items.some(function (i) { return i.state === 'done'; });
+    $('#zipAll').hidden = items.filter(function (i) { return i.state === 'done'; }).length < 2;
+    $('#convertAll').disabled = !items.some(function (i) { return i.to && i.state !== 'working'; });
+  }
+
+  function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; }
+
+  function renderItem(it) {
+    var li = el('li', 'item'); li.dataset.id = it.id;
+    var e = FF.ext(it.file.name).toUpperCase().slice(0, 5);
+    li.appendChild(el('div', 'ficon', e || '?'));
+    var info = el('div');
+    info.appendChild(el('div', 'fname', it.file.name));
+    var meta = el('div', 'fmeta');
+    meta.appendChild(el('bdi', 'sz', fmtSize(it.file.size)));
+    if (it.file.size > 40 * 1048576) meta.appendChild(document.createTextNode(' · ' + T('big')));
+    info.appendChild(meta);
+    li.appendChild(info);
+    var ctrl = el('div', 'fctrl');
+    if (it.targets.length) {
+      ctrl.appendChild(el('label', '', T('to')));
+      var sel = el('select');
+      it.targets.forEach(function (t) {
+        var o = el('option', '', t.same ? T('compress') + ' ' + t.label : t.label); o.value = t.to; if (t.to === it.to) o.selected = true; sel.appendChild(o);
+      });
+      sel.onchange = function () { it.to = sel.value; it.state = 'idle'; it.result = null; renderAll(); };
+      sel.disabled = it.state === 'working';
+      ctrl.appendChild(sel);
+      var b = el('button', 'btn small primary', T('convert')); b.type = 'button'; b.disabled = it.state === 'working';
+      b.onclick = function () { run(it); };
+      ctrl.appendChild(b);
+    }
+    var x = el('button', 'x', '×'); x.type = 'button'; x.title = T('remove'); x.setAttribute('aria-label', T('remove'));
+    x.onclick = function () { items = items.filter(function (i) { return i !== it; }); renderAll(); };
+    ctrl.appendChild(x);
+    li.appendChild(ctrl);
+
+    if (!it.targets.length) {
+      var r0 = el('div', 'res'); r0.appendChild(el('span', 'st bad', T('unsupported'))); li.appendChild(r0);
+    } else if (it.state !== 'idle') {
+      var r = el('div', 'res');
+      if (it.state === 'working') {
+        r.appendChild(el('span', 'st run', T('working')));
+        var bar = el('div', 'bar2'); var i = el('i'); i.style.width = Math.round(it.progress * 100) + '%'; bar.appendChild(i); r.appendChild(bar);
+      } else if (it.state === 'done') {
+        r.appendChild(el('span', 'st ok', '✓ ' + T('done')));
+        var rm = el('span', 'fmeta'); rm.appendChild(el('bdi', 'rn', it.result.name)); rm.appendChild(document.createTextNode(' · ')); rm.appendChild(el('bdi', 'sz', fmtSize(it.result.blob.size))); r.appendChild(rm);
+        var a = el('a', 'btn small primary', T('download')); a.href = it.url; a.download = it.result.name; r.appendChild(a);
+        if (it.result.note) {
+          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : null;
+          if (key) r.appendChild(el('span', 'note', T(key)));
+        }
+        if (it.result.blob.size > it.file.size * 1.05 && /^(png|jpg|webp|bmp|svg)$/.test(FF.norm(FF.ext(it.file.name))) && FF.norm(FF.ext(it.file.name)) === it.to) r.appendChild(el('span', 'note', T('n_bigger')));
+      } else if (it.state === 'error') {
+        r.appendChild(el('span', 'st bad', '✕ ' + T('failed')));
+        r.appendChild(el('span', 'note', it.error));
+      }
+      li.appendChild(r);
+    }
+    return li;
+  }
+
+  function opts(it) {
+    return {
+      quality: +$('#quality').value,
+      maxDim: +$('#maxdim').value,
+      pdfScale: +$('#pdfscale').value,
+      onProgress: function (p) { it.progress = p; updateProgress(it); }
+    };
+  }
+  function updateProgress(it) {
+    var li = document.querySelector('li[data-id="' + it.id + '"] .bar2 i');
+    if (li) li.style.width = Math.round(it.progress * 100) + '%';
+  }
+
+  function run(it) {
+    if (!it.to || it.state === 'working') return Promise.resolve();
+    if (it.url) { URL.revokeObjectURL(it.url); it.url = null; }
+    it.state = 'working'; it.progress = 0; it.error = ''; renderAll();
+    return FF.convert(it.file, it.to, opts(it)).then(function (r) {
+      it.result = r; it.url = URL.createObjectURL(r.blob); it.state = 'done';
+    }).catch(function (e) {
+      it.state = 'error'; it.error = (e && e.message) || String(e);
+    }).then(renderAll);
+  }
+
+  $('#convertAll').onclick = function () {
+    var chain = Promise.resolve();
+    items.slice().forEach(function (it) { if (it.to && it.state !== 'working') chain = chain.then(function () { return run(it); }); });
+  };
+  $('#zipAll').onclick = function () {
+    var done = items.filter(function (i) { return i.state === 'done'; });
+    var used = {};
+    Promise.all(done.map(function (i) {
+      return i.result.blob.arrayBuffer().then(function (ab) {
+        var n = i.result.name; if (used[n]) { var k = n.lastIndexOf('.'); n = n.slice(0, k) + '-' + used[n] + n.slice(k); } used[i.result.name] = (used[i.result.name] || 0) + 1;
+        return { name: n, data: new Uint8Array(ab) };
+      });
+    })).then(FF.zipFiles).then(function (b) {
+      var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'fileforge-converted.zip'; document.body.appendChild(a); a.click(); a.remove();
+    });
+  };
+  $('#clearAll').onclick = function () { items.forEach(function (i) { if (i.url) URL.revokeObjectURL(i.url); }); items = []; renderAll(); };
+
+  var drop = $('#drop'), input = $('#file');
+  drop.onclick = function () { input.click(); };
+  drop.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
+  input.onchange = function () { addFiles(input.files); input.value = ''; };
+  ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+  drop.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+  $('#quality').oninput = function () { $('#qualityOut').textContent = this.value; };
+  $('#langBtn').onclick = function () { lang = lang === 'ar' ? 'en' : 'ar'; localStorage.setItem('ff-lang', lang); applyLang(); };
+  applyLang();
+})();

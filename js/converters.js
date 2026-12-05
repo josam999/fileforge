@@ -1,0 +1,820 @@
+/* FileForge converters. Everything runs in the browser. Nothing is uploaded. */
+(function (global) {
+  'use strict';
+  var ROOT = (document.currentScript && document.currentScript.src ? document.currentScript.src.replace(/js\/[^\/]*$/, '') : '');
+
+  var loaded = {};
+  function loadScript(src) {
+    if (loaded[src]) return loaded[src];
+    loaded[src] = new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = ROOT + src;
+      s.onload = res;
+      s.onerror = function () { rej(new Error('تعذر تحميل المكتبة / Could not load library: ' + src)); };
+      document.head.appendChild(s);
+    });
+    return loaded[src];
+  }
+  var libs = {
+    pdf: function () {
+      return loadScript('vendor/pdf.min.js').then(function () {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = ROOT + 'vendor/pdf.worker.min.js';
+      });
+    },
+    zip: function () { return loadScript('vendor/fflate.min.js'); },
+    mammoth: function () { return loadScript('vendor/mammoth.browser.min.js'); },
+    xlsx: function () { return loadScript('vendor/xlsx.core.min.js'); },
+    marked: function () { return loadScript('vendor/marked.min.js'); }
+  };
+
+  /* ---------- helpers ---------- */
+  function ext(name) { var m = /\.([^.]+)$/.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
+  function base(name) { return (name || 'file').replace(/\.[^.]+$/, ''); }
+  function blobOf(data, type) { return new Blob([data], { type: type }); }
+  function textBlob(s, type) { return blobOf(s, (type || 'text/plain') + ';charset=utf-8'); }
+  function readText(file) { return file.text(); }
+  function readBuf(file) { return file.arrayBuffer(); }
+  var AR = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  function isRTLText(s) {
+    var a = (s.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
+    var l = (s.match(/[A-Za-z]/g) || []).length;
+    return a > l;
+  }
+  function normAr(s) {
+    // Turns Arabic presentation forms back into normal letters.
+    return AR.test(s) ? s.normalize('NFKC') : s;
+  }
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function escXml(s) {
+    return esc(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  }
+  function canvasBlob(canvas, type, q) {
+    return new Promise(function (res, rej) {
+      canvas.toBlob(function (b) {
+        if (!b) return rej(new Error('تعذر ترميز الصورة / Encoding failed'));
+        if (b.type !== type) return rej(new Error('هذا المتصفح لا يدعم هذه الصيغة / This browser cannot encode ' + type));
+        res(b);
+      }, type, q);
+    });
+  }
+  function zipFiles(files) {
+    // files: [{name, data:Uint8Array}]
+    return libs.zip().then(function () {
+      var o = {};
+      files.forEach(function (f) { o[f.name] = [f.data, { level: 0 }]; });
+      var z = fflate.zipSync(o);
+      return blobOf(z, 'application/zip');
+    });
+  }
+  function u8(s) { return new TextEncoder().encode(s); }
+
+  /* ---------- PDF ---------- */
+  function openPdf(file) {
+    return libs.pdf().then(function () { return readBuf(file); }).then(function (buf) {
+      return pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+    });
+  }
+
+  var mctx = null;
+  function measure(str) {
+    if (!mctx) mctx = document.createElement('canvas').getContext('2d');
+    mctx.font = '16px Tahoma, "Noto Naskh Arabic", Arial, sans-serif';
+    return mctx.measureText(str).width;
+  }
+  // Returns [{text, rtl, gap}] paragraphs/lines for one page.
+  function pageLines(page) {
+    return page.getTextContent().then(function (tc) {
+      var items = tc.items.filter(function (i) { return i.str && i.str.trim().length; }).map(function (i) {
+        return { s: i.str, x: i.transform[4], y: i.transform[5], w: i.width, h: Math.abs(i.transform[3]) || i.height || 10, dir: i.dir };
+      });
+      items.sort(function (a, b) { return b.y - a.y; });
+      var lines = [];
+      items.forEach(function (it) {
+        var L = lines[lines.length - 1];
+        if (L && Math.abs(L.y - it.y) <= Math.max(2, Math.min(L.h, it.h) * 0.45)) { L.items.push(it); L.h = Math.max(L.h, it.h); }
+        else lines.push({ y: it.y, h: it.h, items: [it] });
+      });
+      var out = [];
+      var PUNCT = /^[\s.,\u060C\u061B:;!?\u061F"'()\[\]\-\u2013\u2014\u2026%]+$/;
+      var NOAR = /^[^\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]+$/;
+      lines.forEach(function (L) {
+        var rtl = isRTLText(L.items.map(function (i) { return i.s; }).join(''));
+        // tiny punctuation items that sit inside a longer item belong inside its text
+        var hosts = L.items.filter(function (i) { return !(PUNCT.test(i.s) && i.w < 10); });
+        var rest = [];
+        L.items.forEach(function (it) {
+          if (PUNCT.test(it.s) && it.w < 10) {
+            var host = null;
+            hosts.forEach(function (h) { if (h.w > 20 && it.x > h.x + 1 && it.x + it.w < h.x + h.w - 1) host = h; });
+            if (host) {
+              var hr = isRTLText(host.s);
+              var target = hr ? (host.x + host.w - (it.x + it.w)) / host.w : (it.x - host.x) / host.w;
+              var total = measure(host.s) || 1, best = host.s.length, bd = 1e9;
+              for (var k = 1; k <= host.s.length; k++) {
+                if (k === host.s.length || host.s[k] === ' ') {
+                  var fr = measure(host.s.slice(0, k)) / total;
+                  var dd = Math.abs(fr - target);
+                  if (dd < bd) { bd = dd; best = k; }
+                }
+              }
+              host.s = host.s.slice(0, best) + it.s.trim() + host.s.slice(best);
+              return;
+            }
+          }
+          rest.push(it);
+        });
+        var its = rest;
+        its.sort(function (a, b) { return rtl ? (b.x + b.w) - (a.x + a.w) : a.x - b.x; });
+        if (rtl && its.length) {
+          // A closing mark at the far left of an Arabic line belongs after the Latin word it touches.
+          var lastIt = its[its.length - 1];
+          var mm = /^([.,:;!?]+)([A-Za-z0-9].*)$/.exec(lastIt.s);
+          if (mm && NOAR.test(lastIt.s)) lastIt.s = mm[2] + mm[1];
+        }
+        // visual gaps
+        var gapAfter = [];
+        for (var i = 0; i < its.length - 1; i++) {
+          var A = its[i], B = its[i + 1];
+          var g = rtl ? (A.x - (B.x + B.w)) : (B.x - (A.x + A.w));
+          gapAfter[i] = g > Math.min(A.h, B.h) * 0.18 && !/\s$/.test(A.s) && !/^\s/.test(B.s);
+        }
+        // logical order: in RTL lines, runs of non-Arabic items read left to right
+        var order = [];
+        if (rtl) {
+          var isN = function (it) { return PUNCT.test(it.s); };
+          var isL = function (it) { return NOAR.test(it.s) && !isN(it); };
+          var i2 = 0;
+          while (i2 < its.length) {
+            if (isL(its[i2])) {
+              var j = i2;
+              for (;;) {
+                if (j + 1 < its.length && isL(its[j + 1])) j++;
+                else if (j + 2 < its.length && isN(its[j + 1]) && isL(its[j + 2])) j += 2;
+                else break;
+              }
+              for (var k2 = j; k2 >= i2; k2--) order.push(k2);
+              i2 = j + 1;
+            } else { order.push(i2); i2++; }
+          }
+        } else for (var q = 0; q < its.length; q++) order.push(q);
+        var str = '';
+        order.forEach(function (idx2, pos) {
+          if (pos) {
+            var pi = order[pos - 1];
+            var lo = Math.min(pi, idx2), hi = Math.max(pi, idx2);
+            var sp = hi - lo === 1 ? gapAfter[lo] : (idx2 > pi ? gapAfter[pi] : gapAfter[idx2]);
+            if (hi - lo !== 1) sp = gapAfter[Math.min(pi, idx2)];
+            if (sp) str += ' ';
+          }
+          str += its[idx2].s;
+        });
+        var minX = Math.min.apply(null, L.items.map(function (i) { return i.x; })), maxX = Math.max.apply(null, L.items.map(function (i) { return i.x + i.w; }));
+        out.push({ text: normAr(str.replace(/\s+$/, '')), rtl: rtl, y: L.y, h: L.h, w: maxX - minX });
+      });
+      return out;
+    });
+  }
+
+  function pdfParagraphs(file, onProgress) {
+    return openPdf(file).then(function (pdf) {
+      var pages = [];
+      var chain = Promise.resolve();
+      for (var p = 1; p <= pdf.numPages; p++) (function (p) {
+        chain = chain.then(function () { return pdf.getPage(p); }).then(pageLines).then(function (lines) {
+          // group lines into paragraphs by vertical gap
+          var paras = [], cur = null, prev = null;
+          var maxW = Math.max.apply(null, [1].concat(lines.map(function (l) { return l.w; })));
+          lines.forEach(function (l) {
+            var gap = prev ? prev.y - l.y : 0;
+            if (!cur || gap > Math.max(prev.h, l.h) * 1.35 || prev.w < maxW * 0.7) { cur = { lines: [l.text], rtl: l.rtl }; paras.push(cur); }
+            else cur.lines.push(l.text);
+            prev = l;
+          });
+          pages.push({ lines: lines, paras: paras });
+          if (onProgress) onProgress(p / pdf.numPages);
+        });
+      })(p);
+      return chain.then(function () { return { pages: pages, n: pdf.numPages }; });
+    });
+  }
+
+  function pdfToText(file, o) {
+    return pdfParagraphs(file, o.onProgress).then(function (r) {
+      var all = r.pages.map(function (pg) { return pg.lines.map(function (l) { return l.text; }).join('\n'); });
+      var txt = all.join('\n\n');
+      if (!txt.trim()) throw new Error('لا يوجد نص قابل للاستخراج (ربما PDF ممسوح ضوئيًا) / No extractable text (maybe a scanned PDF)');
+      return { blob: textBlob(txt), name: base(file.name) + '.txt' };
+    });
+  }
+
+  function docxParagraph(text, rtl) {
+    var run = '<w:r><w:rPr>' + (rtl ? '<w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:lang w:bidi="ar-SA"/>' : '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>') + '<w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>';
+    var parts = text.split('\n');
+    var inner = parts.map(function (t, i) { return (i ? '<w:br/>' : '') + '<w:t xml:space="preserve">' + escXml(t) + '</w:t>'; }).join('');
+    return '<w:p><w:pPr>' + (rtl ? '<w:bidi/><w:jc w:val="left"/>' : '') + '<w:spacing w:after="160"/></w:pPr>' + run + inner + '</w:r></w:p>';
+  }
+  function buildDocx(paras, pageBreakAfter) {
+    var body = '';
+    paras.forEach(function (p, i) {
+      body += docxParagraph(p.text, p.rtl);
+      if (p.pageEnd && i < paras.length - 1) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+    });
+    var doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
+    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+    return libs.zip().then(function () {
+      var z = fflate.zipSync({
+        '[Content_Types].xml': u8(ct),
+        '_rels/.rels': u8(rels),
+        'word/document.xml': u8(doc)
+      });
+      return blobOf(z, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    });
+  }
+
+  function pdfToWord(file, o) {
+    return pdfParagraphs(file, o.onProgress).then(function (r) {
+      var paras = [];
+      r.pages.forEach(function (pg) {
+        pg.paras.forEach(function (p, i) {
+          paras.push({ text: p.lines.join(p.rtl ? ' ' : '\n'), rtl: p.rtl });
+        });
+        if (paras.length) paras[paras.length - 1].pageEnd = true;
+      });
+      if (!paras.length) throw new Error('لا يوجد نص قابل للاستخراج (ربما PDF ممسوح ضوئيًا) / No extractable text (maybe a scanned PDF)');
+      return buildDocx(paras).then(function (b) { return { blob: b, name: base(file.name) + '.docx' }; });
+    });
+  }
+
+  function pdfToImages(fmt) {
+    return function (file, o) {
+      var scale = o.pdfScale || 2;
+      var mime = fmt === 'jpg' ? 'image/jpeg' : 'image/png';
+      return openPdf(file).then(function (pdf) {
+        var files = [];
+        var chain = Promise.resolve();
+        var pad = String(pdf.numPages).length;
+        for (var p = 1; p <= pdf.numPages; p++) (function (p) {
+          chain = chain.then(function () { return pdf.getPage(p); }).then(function (page) {
+            var vp = page.getViewport({ scale: scale });
+            // keep canvases within what a phone can handle
+            var maxPx = 4096;
+            if (Math.max(vp.width, vp.height) > maxPx) vp = page.getViewport({ scale: scale * maxPx / Math.max(vp.width, vp.height) });
+            var c = document.createElement('canvas');
+            c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+            var ctx = c.getContext('2d');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+            return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+              return canvasBlob(c, mime, 0.92);
+            }).then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
+              var n = String(p); while (n.length < pad) n = '0' + n;
+              files.push({ name: base(file.name) + '-' + n + '.' + fmt, data: new Uint8Array(ab) });
+              c.width = c.height = 0;
+              page.cleanup();
+              if (o.onProgress) o.onProgress(p / pdf.numPages);
+            });
+          });
+        })(p);
+        return chain.then(function () {
+          if (files.length === 1) return { blob: blobOf(files[0].data, mime), name: files[0].name };
+          return zipFiles(files).then(function (b) { return { blob: b, name: base(file.name) + '-' + fmt + '.zip', note: files.length + ' pages' }; });
+        });
+      });
+    };
+  }
+
+  /* ---------- Word ---------- */
+  function docxHtmlBody(file) {
+    return libs.mammoth().then(function () { return readBuf(file); }).then(function (ab) {
+      return mammoth.convertToHtml({ arrayBuffer: ab });
+    }).then(function (r) { return r.value; });
+  }
+  function docxToText(file) {
+    return libs.mammoth().then(function () { return readBuf(file); }).then(function (ab) {
+      return mammoth.extractRawText({ arrayBuffer: ab });
+    }).then(function (r) { return { blob: textBlob(r.value), name: base(file.name) + '.txt' }; });
+  }
+  function docxToHtml(file) {
+    return docxHtmlBody(file).then(function (html) {
+      var doc = '<!DOCTYPE html>\n<html lang="ar" dir="auto"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(base(file.name)) + '</title><style>body{font-family:Tahoma,Arial,sans-serif;max-width:800px;margin:2rem auto;padding:0 1rem;line-height:1.8}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:4px 8px}img{max-width:100%}</style></head><body>' +
+        html.replace(/<(p|h[1-6]|li|td|th)(\s|>)/g, '<$1 dir="auto"$2') + '</body></html>';
+      return { blob: textBlob(doc, 'text/html'), name: base(file.name) + '.html' };
+    });
+  }
+
+  // minimal PDF writer: one JPEG per page
+  function buildPdfFromJpegs(pages) {
+    var chunks = [], offsets = [], len = 0;
+    function push(x) { var b = typeof x === 'string' ? u8(x) : x; chunks.push(b); len += b.length; }
+    function obj(n, content) { offsets[n] = len; push(n + ' 0 obj\n'); push(content); push('\nendobj\n'); }
+    push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+    var W = 595.28, H = 841.89;
+    var n = pages.length;
+    var kids = [];
+    for (var i = 0; i < n; i++) kids.push((3 + i * 3) + ' 0 R');
+    obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>');
+    pages.forEach(function (pg, i) {
+      var pn = 3 + i * 3, cn = pn + 1, im = pn + 2;
+      obj(pn, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + cn + ' 0 R >>');
+      var cs = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /Im0 Do Q';
+      obj(cn, '<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream');
+      offsets[im] = len;
+      push(im + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + pg.w + ' /Height ' + pg.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.data.length + ' >>\nstream\n');
+      push(pg.data);
+      push('\nendstream\nendobj\n');
+    });
+    var total = 3 + n * 3;
+    var xref = len;
+    var x = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+    for (var k = 1; k < total; k++) x += String(offsets[k]).padStart(10, '0') + ' 00000 n \n';
+    push(x + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+    return new Blob(chunks, { type: 'application/pdf' });
+  }
+
+  function svgToCanvas(svgStr, w, h, scale) {
+    return new Promise(function (res, rej) {
+      var img = new Image();
+      var url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
+      img.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        res(c);
+      };
+      img.onerror = function () { rej(new Error('تعذر رسم الصفحة / Could not render page')); };
+      img.src = url;
+    });
+  }
+
+  var PAGE_W = 700, PAGE_H = 990, PAD_X = 47, PAD_Y = 66; // CSS px, A4 at 96dpi is 794x1123
+  var DOC_CSS = 'font-family:Tahoma,"Noto Naskh Arabic","Segoe UI",Arial,sans-serif;font-size:15px;line-height:1.7;color:#111;';
+  function docxToPdf(file, o) {
+    return docxHtmlBody(file).then(function (html) {
+      var host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + PAGE_W + 'px;' + DOC_CSS;
+      host.innerHTML = html;
+      host.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote').forEach(function (e) { e.setAttribute('dir', 'auto'); });
+      host.querySelectorAll('ul,ol').forEach(function (e) {
+        var first = e.querySelector('li');
+        e.setAttribute('dir', first && isRTLText(first.textContent) ? 'rtl' : 'ltr');
+      });
+      host.querySelectorAll('table').forEach(function (t) { t.style.cssText += ';border-collapse:collapse;max-width:100%'; t.querySelectorAll('td,th').forEach(function (c) { c.style.cssText += ';border:1px solid #999;padding:4px 8px'; }); });
+      host.querySelectorAll('img').forEach(function (im) { im.style.maxWidth = '100%'; im.style.height = 'auto'; });
+      host.querySelectorAll('h1').forEach(function (e) { e.style.fontSize = '26px'; });
+      host.querySelectorAll('h2').forEach(function (e) { e.style.fontSize = '21px'; });
+      host.querySelectorAll('h3').forEach(function (e) { e.style.fontSize = '18px'; });
+      document.body.appendChild(host);
+      // wait for images
+      var imgs = Array.prototype.slice.call(host.querySelectorAll('img'));
+      return Promise.all(imgs.map(function (im) { return im.complete ? 1 : new Promise(function (r) { im.onload = im.onerror = r; }); })).then(function () {
+        var blocks = Array.prototype.slice.call(host.children);
+        if (!blocks.length) { host.remove(); throw new Error('المستند فارغ / The document is empty'); }
+        var pages = [[]], used = 0;
+        blocks.forEach(function (b) {
+          var cs = getComputedStyle(b);
+          var h = b.offsetHeight + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
+          if (used + h > PAGE_H && pages[pages.length - 1].length) { pages.push([]); used = 0; }
+          pages[pages.length - 1].push(b);
+          used += h;
+        });
+        var out = [], chain = Promise.resolve();
+        pages.forEach(function (blks, pi) {
+          chain = chain.then(function () {
+            var wrap = document.createElement('div');
+            wrap.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+            wrap.setAttribute('style', DOC_CSS + 'width:' + PAGE_W + 'px;');
+            blks.forEach(function (b) { wrap.appendChild(b.cloneNode(true)); });
+            var xml = new XMLSerializer().serializeToString(wrap);
+            var W = 794, H = 1123;
+            var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><rect width="100%" height="100%" fill="#fff"/><foreignObject x="' + PAD_X + '" y="' + PAD_Y + '" width="' + PAGE_W + '" height="' + (H - PAD_Y * 2) + '">' + xml + '</foreignObject></svg>';
+            return svgToCanvas(svg, W, H, 1.6).then(function (c) {
+              return canvasBlob(c, 'image/jpeg', 0.88).then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
+                out.push({ w: c.width, h: c.height, data: new Uint8Array(ab) });
+                c.width = c.height = 0;
+                if (o.onProgress) o.onProgress((pi + 1) / pages.length);
+              });
+            });
+          });
+        });
+        return chain.then(function () {
+          host.remove();
+          return { blob: buildPdfFromJpegs(out), name: base(file.name) + '.pdf', note: 'pdf-raster' };
+        }, function (e) { host.remove(); throw e; });
+      });
+    });
+  }
+
+  /* ---------- Excel ---------- */
+  function readWorkbook(file) {
+    return libs.xlsx().then(function () { return readBuf(file); }).then(function (ab) {
+      return XLSX.read(new Uint8Array(ab), { type: 'array', cellDates: true });
+    });
+  }
+  function excelToCsv(file) {
+    return readWorkbook(file).then(function (wb) {
+      wb.SheetNames.forEach(function (n) {
+        var sh = wb.Sheets[n];
+        Object.keys(sh).forEach(function (k) {
+          var c = sh[k];
+          if (k[0] !== '!' && c && c.v instanceof Date) {
+            var v = c.v, q = function (x) { return x < 10 ? '0' + x : '' + x; };
+            c.w = v.getFullYear() + '-' + q(v.getMonth() + 1) + '-' + q(v.getDate()) + ((v.getHours() || v.getMinutes()) ? ' ' + q(v.getHours()) + ':' + q(v.getMinutes()) : '');
+          }
+        });
+      });
+      var files = wb.SheetNames.map(function (n) {
+        return { name: n, csv: XLSX.utils.sheet_to_csv(wb.Sheets[n], { FS: ',', RS: '\n', dateNF: 'yyyy-mm-dd' }) };
+      });
+      if (files.length === 1) return { blob: textBlob('\uFEFF' + files[0].csv, 'text/csv'), name: base(file.name) + '.csv' };
+      return zipFiles(files.map(function (f) { return { name: base(file.name) + '-' + f.name.replace(/[\\/:*?"<>|]/g, '_') + '.csv', data: u8('\uFEFF' + f.csv) }; })).then(function (b) {
+        return { blob: b, name: base(file.name) + '-csv.zip', note: files.length + ' sheets' };
+      });
+    });
+  }
+  function excelToJson(file) {
+    return readWorkbook(file).then(function (wb) {
+      var res = {};
+      function p2(n) { return n < 10 ? '0' + n : '' + n; }
+      function fixDates(rows) {
+        rows.forEach(function (r) {
+          Object.keys(r).forEach(function (k) {
+            var v = r[k];
+            if (v instanceof Date) {
+              var d = v.getFullYear() + '-' + p2(v.getMonth() + 1) + '-' + p2(v.getDate());
+              if (v.getHours() || v.getMinutes() || v.getSeconds()) d += 'T' + p2(v.getHours()) + ':' + p2(v.getMinutes()) + ':' + p2(v.getSeconds());
+              r[k] = d;
+            }
+          });
+        });
+        return rows;
+      }
+      wb.SheetNames.forEach(function (n) { res[n] = fixDates(XLSX.utils.sheet_to_json(wb.Sheets[n], { defval: null, raw: true })); });
+      var data = wb.SheetNames.length === 1 ? res[wb.SheetNames[0]] : res;
+      return { blob: textBlob(JSON.stringify(data, null, 2), 'application/json'), name: base(file.name) + '.json' };
+    });
+  }
+
+  /* ---------- Images ---------- */
+  function loadImage(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(ext(file.name) === 'svg' && file.type !== 'image/svg+xml' ? new Blob([file], { type: 'image/svg+xml' }) : file);
+      var img = new Image();
+      img.onload = function () { res({ img: img, url: url }); };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('تعذر قراءة الصورة / Could not read the image')); };
+      img.src = url;
+    });
+  }
+  function drawToCanvas(file, o, opaque) {
+    return loadImage(file).then(function (r) {
+      var w = r.img.naturalWidth, h = r.img.naturalHeight;
+      if (!w || !h) {
+        // SVG without intrinsic size
+        w = 1024; h = 1024;
+      }
+      var maxW = o.maxDim || 0;
+      if (maxW && Math.max(w, h) > maxW) { var k = maxW / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var ctx = c.getContext('2d');
+      if (opaque) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); }
+      ctx.drawImage(r.img, 0, 0, w, h);
+      URL.revokeObjectURL(r.url);
+      return c;
+    });
+  }
+  function encodeBmp(canvas) {
+    var w = canvas.width, h = canvas.height;
+    var d = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    var rowSize = Math.ceil(w * 3 / 4) * 4;
+    var size = 54 + rowSize * h;
+    var buf = new ArrayBuffer(size), v = new DataView(buf), px = new Uint8Array(buf);
+    v.setUint8(0, 0x42); v.setUint8(1, 0x4D);
+    v.setUint32(2, size, true); v.setUint32(10, 54, true);
+    v.setUint32(14, 40, true); v.setInt32(18, w, true); v.setInt32(22, h, true);
+    v.setUint16(26, 1, true); v.setUint16(28, 24, true); v.setUint32(34, rowSize * h, true);
+    v.setInt32(38, 2835, true); v.setInt32(42, 2835, true);
+    for (var y = 0; y < h; y++) {
+      var o = 54 + (h - 1 - y) * rowSize;
+      for (var x = 0; x < w; x++) {
+        var i = (y * w + x) * 4, a = d[i + 3] / 255;
+        px[o++] = Math.round(d[i + 2] * a + 255 * (1 - a));
+        px[o++] = Math.round(d[i + 1] * a + 255 * (1 - a));
+        px[o++] = Math.round(d[i] * a + 255 * (1 - a));
+      }
+    }
+    return blobOf(buf, 'image/bmp');
+  }
+  function imageTo(fmt) {
+    return function (file, o) {
+      var q = (o.quality || 85) / 100;
+      return drawToCanvas(file, o, fmt === 'jpg' || fmt === 'bmp').then(function (c) {
+        var p;
+        if (fmt === 'png') p = canvasBlob(c, 'image/png');
+        else if (fmt === 'jpg') p = canvasBlob(c, 'image/jpeg', q);
+        else if (fmt === 'webp') p = canvasBlob(c, 'image/webp', q);
+        else if (fmt === 'bmp') p = Promise.resolve(encodeBmp(c));
+        else if (fmt === 'svg') {
+          p = canvasBlob(c, 'image/png').then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
+            var bin = ''; var a = new Uint8Array(ab);
+            for (var i = 0; i < a.length; i += 8192) bin += String.fromCharCode.apply(null, a.subarray(i, i + 8192));
+            var svg = '<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + c.width + '" height="' + c.height + '" viewBox="0 0 ' + c.width + ' ' + c.height + '"><image width="' + c.width + '" height="' + c.height + '" xlink:href="data:image/png;base64,' + btoa(bin) + '"/></svg>';
+            return blobOf(svg, 'image/svg+xml');
+          });
+        }
+        return p.then(function (b) {
+          c.width = c.height = 0;
+          var e = fmt === 'jpg' ? 'jpg' : fmt;
+          return { blob: b, name: base(file.name) + (ext(file.name) === e ? '-compressed' : '') + '.' + e, note: fmt === 'svg' ? 'svg-embed' : '' };
+        });
+      });
+    };
+  }
+
+  /* ---------- Text family ---------- */
+  function parseCsv(text) {
+    text = text.replace(/^\uFEFF/, '');
+    // detect delimiter from first line
+    var first = text.split(/\r?\n/)[0] || '';
+    var delim = ',';
+    var best = 0;
+    [',', ';', '\t'].forEach(function (d) { var n = first.split(d).length; if (n > best) { best = n; delim = d; } });
+    var rows = [], row = [], cell = '', q = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (q) {
+        if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+        else cell += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); rows.push(row); row = []; cell = '';
+      } else cell += ch;
+    }
+    if (cell.length || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) { return !(r.length === 1 && r[0] === ''); });
+  }
+  function csvCell(v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'object') v = JSON.stringify(v);
+    v = String(v);
+    return /[",\r\n;]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  function toCsv(rows) { return rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n'); }
+  function autoValue(s) {
+    if (s !== '' && /^-?\d+(\.\d+)?$/.test(s) && !/^0\d/.test(s) && s.length < 16) return Number(s);
+    return s;
+  }
+  function csvToObjects(rows) {
+    if (!rows.length) return [];
+    var head = rows[0].map(function (h, i) { return h || 'column' + (i + 1); });
+    return rows.slice(1).map(function (r) { var o = {}; head.forEach(function (h, i) { o[h] = autoValue(r[i] === undefined ? '' : r[i]); }); return o; });
+  }
+  function jsonToRows(data) {
+    if (!Array.isArray(data)) {
+      if (data && typeof data === 'object') {
+        var keys = Object.keys(data);
+        var arrKey = keys.filter(function (k) { return Array.isArray(data[k]) && data[k].length && typeof data[k][0] === 'object'; });
+        if (arrKey.length === 1 && keys.length === 1) data = data[arrKey[0]];
+        else data = [data];
+      } else data = [{ value: data }];
+    }
+    var keys2 = [];
+    data.forEach(function (it) {
+      if (it && typeof it === 'object' && !Array.isArray(it)) Object.keys(it).forEach(function (k) { if (keys2.indexOf(k) < 0) keys2.push(k); });
+    });
+    if (!keys2.length) return [['value']].concat(data.map(function (v) { return [typeof v === 'object' ? JSON.stringify(v) : v]; }));
+    return [keys2].concat(data.map(function (it) { return keys2.map(function (k) { return it && it[k]; }); }));
+  }
+  function mdEscCell(s) { return String(s === null || s === undefined ? '' : (typeof s === 'object' ? JSON.stringify(s) : s)).replace(/\|/g, '\\|').replace(/\r?\n/g, ' '); }
+  function rowsToMd(rows) {
+    if (!rows.length) return '';
+    var w = rows[0].length;
+    var out = ['| ' + rows[0].map(mdEscCell).join(' | ') + ' |', '| ' + rows[0].map(function () { return '---'; }).join(' | ') + ' |'];
+    rows.slice(1).forEach(function (r) { var c = []; for (var i = 0; i < w; i++) c.push(mdEscCell(r[i])); out.push('| ' + c.join(' | ') + ' |'); });
+    return out.join('\n');
+  }
+  function rowsToHtmlTable(rows) {
+    var h = '<table>\n';
+    rows.forEach(function (r, i) {
+      h += '<tr>' + r.map(function (c) { var t = i === 0 ? 'th' : 'td'; return '<' + t + '>' + esc(c === null || c === undefined ? '' : (typeof c === 'object' ? JSON.stringify(c) : c)) + '</' + t + '>'; }).join('') + '</tr>\n';
+    });
+    return h + '</table>';
+  }
+  function htmlPage(inner, title) {
+    return '<!DOCTYPE html>\n<html lang="ar" dir="auto"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(title || '') + '</title><style>body{font-family:Tahoma,Arial,sans-serif;max-width:800px;margin:2rem auto;padding:0 1rem;line-height:1.8}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:4px 8px}pre{white-space:pre-wrap}</style></head><body dir="auto">\n' + inner + '\n</body></html>';
+  }
+  function rowsToText(rows) {
+    return rows.map(function (r) { return r.map(function (c) { return c === null || c === undefined ? '' : (typeof c === 'object' ? JSON.stringify(c) : String(c)); }).join('\t'); }).join('\n');
+  }
+
+  var BLOCK = /^(P|DIV|H[1-6]|LI|UL|OL|TABLE|TR|BLOCKQUOTE|PRE|SECTION|ARTICLE|HEADER|FOOTER|BR|HR)$/;
+  function htmlDoc(s) { return new DOMParser().parseFromString(s, 'text/html'); }
+  function htmlToText(s) {
+    var d = htmlDoc(s);
+    d.querySelectorAll('script,style,noscript,head').forEach(function (e) { e.remove(); });
+    var out = '';
+    (function walk(n) {
+      if (n.nodeType === 3) { out += n.nodeValue.replace(/\s+/g, ' '); return; }
+      if (n.nodeType !== 1) return;
+      var b = BLOCK.test(n.tagName);
+      if (n.tagName === 'LI') out += '\n- ';
+      else if (b) out += '\n';
+      if (n.tagName === 'TD' || n.tagName === 'TH') out += '';
+      n.childNodes.forEach(walk);
+      if (n.tagName === 'TD' || n.tagName === 'TH') out += '\t';
+      if (b && n.tagName !== 'LI' && n.tagName !== 'TR') out += '\n';
+    })(d.body);
+    return out.replace(/^[ \t]+/gm, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/^\s+|\s+$/g, '') + '\n';
+  }
+  function htmlToMd(s) {
+    var d = htmlDoc(s);
+    d.querySelectorAll('script,style,noscript,head').forEach(function (e) { e.remove(); });
+    function inline(n) {
+      if (n.nodeType === 3) return n.nodeValue.replace(/\s+/g, ' ');
+      if (n.nodeType !== 1) return '';
+      var c = Array.prototype.map.call(n.childNodes, inline).join('');
+      switch (n.tagName) {
+        case 'STRONG': case 'B': return c.trim() ? '**' + c.trim() + '**' : c;
+        case 'EM': case 'I': return c.trim() ? '*' + c.trim() + '*' : c;
+        case 'CODE': return '`' + c + '`';
+        case 'A': return '[' + c + '](' + (n.getAttribute('href') || '') + ')';
+        case 'IMG': return '![' + (n.getAttribute('alt') || '') + '](' + (n.getAttribute('src') || '') + ')';
+        case 'BR': return '  \n';
+        default: return c;
+      }
+    }
+    function block(n, ctx) {
+      if (n.nodeType === 3) { var t = n.nodeValue.replace(/\s+/g, ' ').trim(); return t ? t + '\n\n' : ''; }
+      if (n.nodeType !== 1) return '';
+      var tag = n.tagName;
+      if (/^H[1-6]$/.test(tag)) return '#'.repeat(+tag[1]) + ' ' + inline(n).trim() + '\n\n';
+      if (tag === 'P') return inline(n).trim() + '\n\n';
+      if (tag === 'PRE') return '```\n' + n.textContent.replace(/\n$/, '') + '\n```\n\n';
+      if (tag === 'BLOCKQUOTE') return Array.prototype.map.call(n.childNodes, function (x) { return block(x); }).join('').trim().split('\n').map(function (l) { return '> ' + l; }).join('\n') + '\n\n';
+      if (tag === 'UL' || tag === 'OL') {
+        var i = 0;
+        return Array.prototype.map.call(n.children, function (li) { i++; return (tag === 'OL' ? i + '. ' : '- ') + inline(li).trim(); }).join('\n') + '\n\n';
+      }
+      if (tag === 'HR') return '---\n\n';
+      if (tag === 'TABLE') {
+        var rows = Array.prototype.map.call(n.querySelectorAll('tr'), function (tr) { return Array.prototype.map.call(tr.children, function (c) { return c.textContent.trim(); }); });
+        return rowsToMd(rows) + '\n\n';
+      }
+      var kids = Array.prototype.slice.call(n.childNodes);
+      var hasBlock = kids.some(function (k) { return k.nodeType === 1 && BLOCK.test(k.tagName); });
+      if (!hasBlock) { var t2 = inline(n).trim(); return t2 ? t2 + '\n\n' : ''; }
+      return kids.map(function (k) { return block(k); }).join('');
+    }
+    return block(d.body).replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  }
+  function htmlTables(s) {
+    var d = htmlDoc(s);
+    return Array.prototype.map.call(d.querySelectorAll('table'), function (t) {
+      return Array.prototype.map.call(t.querySelectorAll('tr'), function (tr) { return Array.prototype.map.call(tr.children, function (c) { return c.textContent.trim(); }); });
+    });
+  }
+  function htmlToJson(s) {
+    var d = htmlDoc(s);
+    var title = (d.title || '').trim();
+    d.querySelectorAll('script,style,noscript').forEach(function (e) { e.remove(); });
+    var res = {
+      title: title,
+      headings: Array.prototype.map.call(d.querySelectorAll('h1,h2,h3,h4,h5,h6'), function (h) { return { level: +h.tagName[1], text: h.textContent.trim() }; }),
+      text: htmlToText(s).trim(),
+      links: Array.prototype.map.call(d.querySelectorAll('a[href]'), function (a) { return { text: a.textContent.trim(), href: a.getAttribute('href') }; }),
+      tables: htmlTables(s)
+    };
+    return JSON.stringify(res, null, 2);
+  }
+  function mdBlocks(md) {
+    return libs.marked().then(function () {
+      var toks = marked.lexer(md);
+      var out = [];
+      toks.forEach(function (t) {
+        if (t.type === 'space') return;
+        var txt = t.type === 'list' ? t.items.map(function (i) { return i.text; }).join('\n') : (t.type === 'table' ? [t.header].concat(t.rows).map(function (r) { return r.map(function (c) { return c.text; }).join(' | '); }).join('\n') : (t.text || t.raw));
+        var o = { type: t.type, text: String(txt).trim() };
+        if (t.type === 'heading') o.level = t.depth;
+        out.push(o);
+      });
+      return out;
+    });
+  }
+  function mdToHtmlStr(md) { return libs.marked().then(function () { return marked.parse(md); }); }
+
+  function textSource(file) { return readText(file).then(function (s) { return s.replace(/^\uFEFF/, ''); }); }
+  function txtRows(s) { return s.replace(/\r\n?/g, '\n').split('\n'); }
+
+  var T = {
+    'txt>md': function (s) { return Promise.resolve(s.replace(/\r\n?/g, '\n').replace(/([^\n])\n(?=[^\n])/g, '$1  \n')); },
+    'txt>html': function (s, f) {
+      var paras = s.replace(/\r\n?/g, '\n').split(/\n{2,}/).filter(function (p) { return p.trim(); });
+      return Promise.resolve(htmlPage(paras.map(function (p) { return '<p dir="auto">' + esc(p).replace(/\n/g, '<br>\n') + '</p>'; }).join('\n'), base(f.name)));
+    },
+    'txt>json': function (s) { return Promise.resolve(JSON.stringify({ lines: txtRows(s).filter(function (l) { return l.length; }) }, null, 2)); },
+    'txt>csv': function (s) { return Promise.resolve(toCsv([['text']].concat(txtRows(s).filter(function (l) { return l.length; }).map(function (l) { return [l]; })))); },
+
+    'md>txt': function (s) { return mdToHtmlStr(s).then(htmlToText); },
+    'md>html': function (s, f) { return mdToHtmlStr(s).then(function (h) { return htmlPage(h, base(f.name)); }); },
+    'md>json': function (s) { return mdBlocks(s).then(function (b) { return JSON.stringify(b, null, 2); }); },
+    'md>csv': function (s) { return mdBlocks(s).then(function (b) { return toCsv([['type', 'text']].concat(b.map(function (x) { return [x.type, x.text]; }))); }); },
+
+    'html>txt': function (s) { return Promise.resolve(htmlToText(s)); },
+    'html>md': function (s) { return Promise.resolve(htmlToMd(s)); },
+    'html>json': function (s) { return Promise.resolve(htmlToJson(s)); },
+    'html>csv': function (s) {
+      var t = htmlTables(s);
+      if (!t.length) return Promise.reject(new Error('لا يوجد جدول داخل ملف HTML / No <table> found in the HTML file'));
+      return Promise.resolve(toCsv(t[0]));
+    },
+
+    'json>csv': function (s) { return Promise.resolve(toCsv(jsonToRows(JSON.parse(s)))); },
+    'json>txt': function (s) { return Promise.resolve(JSON.stringify(JSON.parse(s), null, 2)); },
+    'json>md': function (s) {
+      var d = JSON.parse(s);
+      if (Array.isArray(d) && d.length && typeof d[0] === 'object') return Promise.resolve(rowsToMd(jsonToRows(d)) + '\n');
+      return Promise.resolve('```json\n' + JSON.stringify(d, null, 2) + '\n```\n');
+    },
+    'json>html': function (s, f) {
+      var d = JSON.parse(s);
+      if (Array.isArray(d) && d.length && typeof d[0] === 'object') return Promise.resolve(htmlPage(rowsToHtmlTable(jsonToRows(d)), base(f.name)));
+      return Promise.resolve(htmlPage('<pre>' + esc(JSON.stringify(d, null, 2)) + '</pre>', base(f.name)));
+    },
+
+    'csv>json': function (s) { return Promise.resolve(JSON.stringify(csvToObjects(parseCsv(s)), null, 2)); },
+    'csv>txt': function (s) { return Promise.resolve(rowsToText(parseCsv(s)) + '\n'); },
+    'csv>md': function (s) { return Promise.resolve(rowsToMd(parseCsv(s)) + '\n'); },
+    'csv>html': function (s, f) { return Promise.resolve(htmlPage(rowsToHtmlTable(parseCsv(s)), base(f.name))); }
+  };
+  var TEXT_MIME = { md: 'text/markdown', html: 'text/html', json: 'application/json', csv: 'text/csv', txt: 'text/plain' };
+  var TEXT_EXT = { md: 'md', html: 'html', json: 'json', csv: 'csv', txt: 'txt' };
+  function textConv(from, to) {
+    var fn = T[from + '>' + to];
+    return function (file) {
+      return textSource(file).then(function (s) { return fn(s, file); }).then(function (out) {
+        var prefix = to === 'csv' ? '\uFEFF' : '';
+        return { blob: textBlob(prefix + out, TEXT_MIME[to]), name: base(file.name) + '.' + TEXT_EXT[to] };
+      }).catch(function (e) {
+        if (e instanceof SyntaxError) throw new Error('ملف JSON غير صالح / Invalid JSON: ' + e.message);
+        throw e;
+      });
+    };
+  }
+
+  /* ---------- registry ---------- */
+  // key: input extension -> [{to, label, fn}]. Only conversions listed here appear in the UI.
+  var R = {};
+  function add(from, to, label, fn) { (R[from] = R[from] || []).push({ to: to, label: label, fn: fn }); }
+
+  add('pdf', 'txt', 'TXT', pdfToText);
+  add('pdf', 'docx', 'Word', pdfToWord);
+  add('pdf', 'png', 'PNG', pdfToImages('png'));
+  add('pdf', 'jpg', 'JPG', pdfToImages('jpg'));
+
+  add('docx', 'pdf', 'PDF', docxToPdf);
+  add('docx', 'txt', 'TXT', docxToText);
+  add('docx', 'html', 'HTML', docxToHtml);
+
+  ['xlsx', 'xls'].forEach(function (e) { add(e, 'csv', 'CSV', excelToCsv); add(e, 'json', 'JSON', excelToJson); });
+
+  ['png', 'jpg', 'webp', 'bmp', 'svg'].forEach(function (from) {
+    ['png', 'jpg', 'webp', 'bmp', 'svg'].forEach(function (to) {
+      if (from === to && (from === 'svg' || from === 'bmp')) return;
+      if (to === 'svg' && from === 'svg') return;
+      add(from, to, to.toUpperCase(), imageTo(to));
+    });
+  });
+
+  ['txt', 'md', 'html', 'json', 'csv'].forEach(function (from) {
+    ['txt', 'md', 'html', 'json', 'csv'].forEach(function (to) {
+      if (T[from + '>' + to]) add(from, to, to === 'md' ? 'Markdown' : to.toUpperCase(), textConv(from, to));
+    });
+  });
+
+  var ALIASES = { jpeg: 'jpg', htm: 'html', markdown: 'md', text: 'txt' };
+  function norm(e) { return ALIASES[e] || e; }
+
+  global.FF = {
+    registry: R,
+    norm: norm,
+    ext: ext,
+    base: base,
+    targetsFor: function (name) {
+      var e = norm(ext(name));
+      return (R[e] || []).map(function (t) { return { to: t.to, label: t.label, same: t.to === e }; });
+    },
+    convert: function (file, to, opts) {
+      var e = norm(ext(file.name));
+      var list = R[e] || [];
+      for (var i = 0; i < list.length; i++) if (list[i].to === to) return list[i].fn(file, opts || {});
+      return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
+    },
+    zipFiles: zipFiles,
+    _internal: { pdfParagraphs: pdfParagraphs, parseCsv: parseCsv }
+  };
+})(window);
