@@ -21,6 +21,7 @@
       <svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><path d="M15 12h13l7 7v17a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2V14a2 2 0 0 1 2-2z" fill="#fff" opacity=".95"/><path d="M28 12v7h7" fill="#c7d2fe"/><path d="M18 27h12M18 31h8" stroke="#4338ca" stroke-width="2.4" stroke-linecap="round"/></svg>
       <span>FileForge</span>
     </a>
+    <a class="btn ghost small" href="help.html" data-i18n="helpLink"></a>
     <button id="langBtn" class="btn ghost small" type="button" aria-label="Language">English</button>
   </div>
 </header>
@@ -82,6 +83,8 @@
       <button class="tab" type="button" data-tool="unlock" data-i18n="t_unlock"></button>
       <button class="tab" type="button" data-tool="numbers" data-i18n="t_numbers"></button>
       <button class="tab" type="button" data-tool="watermark" data-i18n="t_watermark"></button>
+      <button class="tab" type="button" data-tool="sign" data-i18n="t_sign"></button>
+      <button class="tab" type="button" data-tool="forms" data-i18n="t_forms"></button>
     </div>
 
     <div class="panel" data-panel="img2pdf">
@@ -219,6 +222,61 @@
       </div>
       <button class="btn primary" type="button" data-run="watermark" data-i18n="t_watermarkRun"></button>
       <div class="tres" data-res="watermark"></div>
+    </div>
+
+    <div class="panel" data-panel="sign" hidden>
+      <p class="muted" data-i18n="t_sign_help"></p>
+      <button class="btn" type="button" data-pick="sign" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="sign"></ul>
+      <div id="signUI" hidden>
+        <div class="sigbar">
+          <button class="btn ghost small" type="button" id="sigPrev" data-i18n="t_prev"></button>
+          <span class="sizes" id="sigPageLbl"></span>
+          <button class="btn ghost small" type="button" id="sigNext" data-i18n="t_next"></button>
+        </div>
+        <div class="sigstage" id="signStage">
+          <img id="signPageImg" alt="">
+          <div class="sigbox" id="signBox" hidden>
+            <img id="signBoxImg" alt="">
+            <span class="siggrip" id="signGrip"></span>
+          </div>
+        </div>
+        <p class="sizes" data-i18n="t_sig_hint"></p>
+        <div class="sigtabs">
+          <button class="tab on" type="button" id="sigModeType" data-i18n="t_sig_type"></button>
+          <button class="tab" type="button" id="sigModeDraw" data-i18n="t_sig_draw"></button>
+        </div>
+        <div id="sigTypePane">
+          <div class="optrow">
+            <label for="sigText" data-i18n="t_sig_text"></label>
+            <input id="sigText" type="text" maxlength="40" autocomplete="off" placeholder="سامي جو">
+          </div>
+          <div class="sigstyles" id="sigStyles">
+            <button class="sigstyle on" type="button" data-style="0">Tajawal</button>
+            <button class="sigstyle" type="button" data-style="1" data-i18n="t_sig_s1"></button>
+            <button class="sigstyle" type="button" data-style="2" data-i18n="t_sig_s2"></button>
+          </div>
+        </div>
+        <div id="sigDrawPane" hidden>
+          <canvas id="sigPad" class="sigpad" width="620" height="230"></canvas>
+          <button class="btn ghost small" type="button" id="sigClear" data-i18n="t_sig_clear"></button>
+        </div>
+        <p class="sizes" data-i18n="n_pdf_signed"></p>
+        <button class="btn primary" type="button" id="signRun" data-i18n="t_sig_run"></button>
+        <div class="tres" data-res="sign"></div>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="forms" hidden>
+      <p class="muted" data-i18n="t_forms_help"></p>
+      <button class="btn" type="button" data-pick="forms" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="forms"></ul>
+      <div id="formUI" hidden>
+        <div id="formFields" class="formfields"></div>
+        <p class="sizes" data-i18n="n_pdf_filled"></p>
+        <button class="btn primary" type="button" id="formsRun" data-i18n="t_forms_run"></button>
+      </div>
+      <div class="tres" data-res="forms"></div>
     </div>
     <input id="toolFile" type="file" multiple hidden>
   </section>
