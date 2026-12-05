@@ -1266,10 +1266,47 @@
   }
 
   /* ---------- Word ---------- */
+  /* Word stores each table's column widths in w:tblGrid and marks right-to-left tables with
+     w:bidiVisual. mammoth drops both, so the tables come out auto-sized and left aligned.
+     Read them from word/document.xml and put them back on the HTML. */
+  function docxTableFacts(ab) {
+    try {
+      var zf = fflate.unzipSync(new Uint8Array(ab), { filter: function (f) { return f.name === 'word/document.xml'; } });
+      if (!zf['word/document.xml']) return [];
+      var xml = fflate.strFromU8(zf['word/document.xml']);
+      var out = [], re = /<w:tbl>([\s\S]*?)<\/w:tbl>/g, m;
+      while ((m = re.exec(xml))) {
+        var head = m[1].split('<w:tr')[0];
+        var cols = [], gc = /<w:gridCol[^>]*w:w="(\d+)"/g, c;
+        while ((c = gc.exec(head))) cols.push(+c[1]);
+        out.push({ bidi: /<w:bidiVisual\s*\/>/.test(head), cols: cols });
+      }
+      return out;
+    } catch (e) { return []; }
+  }
+  function applyDocxTables(html, facts) {
+    if (!facts || !facts.length) return html;
+    var i = 0;
+    return html.replace(/<table(\s[^>]*)?>/g, function (m0, attrs) {
+      var f = facts[i++];
+      if (!f) return m0;
+      var total = 0;
+      f.cols.forEach(function (w) { total += w; });
+      var style = [];
+      if (total > 0) { style.push('width:' + Math.round(total / 15) + 'px'); style.push('table-layout:fixed'); style.push('word-wrap:break-word'); }
+      style.push(f.bidi ? 'margin-left:auto;margin-right:0' : 'margin-right:auto;margin-left:0');
+      var open = '<table' + (attrs || '') + ' dir="' + (f.bidi ? 'rtl' : 'ltr') + '" style="' + style.join(';') + '">';
+      if (total > 0 && f.cols.length) {
+        open += '<colgroup>' + f.cols.map(function (w) { return '<col style="width:' + (w / total * 100).toFixed(2) + '%">'; }).join('') + '</colgroup>';
+      }
+      return open;
+    });
+  }
   function docxHtmlBody(file) {
-    return libs.mammoth().then(function () { return readBuf(file); }).then(function (ab) {
-      return mammoth.convertToHtml({ arrayBuffer: ab });
-    }).then(function (r) { return r.value; }).catch(function (e) {
+    return Promise.all([libs.mammoth(), libs.zip()]).then(function () { return readBuf(file); }).then(function (ab) {
+      var facts = docxTableFacts(ab);
+      return mammoth.convertToHtml({ arrayBuffer: ab }).then(function (r) { return applyDocxTables(r.value, facts); });
+    }).catch(function (e) {
       if (e && e.code) throw e;
       throw codedError(MSG_BADDOCX, 'DOCX_INVALID');
     });
