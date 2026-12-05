@@ -201,7 +201,8 @@
       } else if (tool === 'protect') {
         var ppw = (document.getElementById('tProtPw').value || '').trim();
         if (!ppw) { btn.disabled = false; note(tool, t('t_needpw'), 'bad'); return; }
-        job = FF.tools.protectPdf(files[0], { password: ppw, onProgress: p });
+        var lvlEl = document.getElementById('tProtLevel');
+        job = FF.tools.protectPdf(files[0], { password: ppw, level: lvlEl ? lvlEl.value : 'aes', onProgress: p });
       } else if (tool === 'unlock') {
         var upw = document.getElementById('tUnlockPw').value || '';
         if (!upw) { btn.disabled = false; note(tool, t('t_needpw'), 'bad'); return; }
@@ -248,6 +249,10 @@
           warn.textContent = t('n_pdf_raster');
           extra.appendChild(warn);
         } else if (r.note === 'pdf-locked') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = t('n_pdf_locked_aes');
+        } else if (r.note === 'pdf-locked-rc4') {
           extra = document.createElement('div');
           extra.className = 'sizes';
           extra.textContent = t('n_pdf_locked');
