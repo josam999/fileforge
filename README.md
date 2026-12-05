@@ -88,3 +88,10 @@ Every sheet becomes a clean table: header row repeated on each page, columns siz
 ## Word to Markdown
 
 Headings, bold, italic, bold-italic, lists (nested, bullet and numbered), links and tables become Markdown. Special characters in the text are escaped so they are not read as Markdown. Arabic text is kept as is, including Arabic bold and italic (Word marks those as complex-script formatting, which is handled). Markdown has no text direction, so right-to-left paragraphs are not marked: the text is in logical order and a Markdown viewer shows it RTL by itself when the text is Arabic. Tables keep the cell order of the file (a right-to-left Word table has its first cell on the right in Word and first in the Markdown row). Not carried over: images (replaced by a visible `image omitted` marker and counted in the result note), colors, fonts, underline, footnotes layout, merged cells (the text stays in the first cell), tables inside tables, and text boxes.
+
+
+## HTML to PDF
+
+An uploaded .html file is rendered by the browser itself (nothing is uploaded) and cut into A4 pages. The file's own CSS is used (colors, backgrounds, tables, lists, borders, flex and grid as the browser supports them). Pages break between paragraphs, rows and list items, and a heading stays with the paragraph after it. Content wider than the page is scaled down to fit. Arabic is right-to-left (taken from `dir`, or detected from the text when the file has none) and each paragraph gets its own direction. Scripts are never run and are reported. The pages are images, so the text is not selectable.
+
+What does not carry over: external images, stylesheets and web fonts (the file is not allowed to fetch other sites, so they are counted in the result note and an image shows as its alt text in brackets), anything the page builds with JavaScript, print-only CSS (`@media print` is ignored), `page-break-*` rules, fixed or sticky positioning, viewport units, and forms. Fonts are the system fonts of the device.
