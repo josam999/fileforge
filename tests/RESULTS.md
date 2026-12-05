@@ -454,3 +454,22 @@ Timing across the matrix: minimum 1 ms, median 176 ms, maximum 56.5 s. Per targe
 Bug found by this pass: OCR could hang forever with no error and no output. A TIFF-to-text run stalled in the middle of the matrix and never settled, so the queue behind it stopped. Fixed with a watchdog around the OCR engine: worker start-up gets 90 seconds and each page 120 seconds, then the job fails with a bilingual message ("The OCR engine stopped responding. Try again, or use a smaller or clearer file.") and the worker is terminated so the next run starts clean. Re-ran the OCR cases afterwards: they complete.
 
 Known limit found by the same pass: the OCR engine can wedge the page after about twenty OCR jobs in one page session. The matrix pass stopped there a second time, on a TIFF-to-text case, with the main thread no longer responding, so even the watchdog above cannot fire. It does not happen on the first pass over the same files, so it is cumulative, and it does not affect ordinary use (a handful of OCR runs per session): every OCR case in the first pass, and every repeated case in the resumed run, completed. The next fix is to keep one OCR worker for the session instead of starting a fresh one per job; until then the page note tells the user to reload if OCR stops responding.
+
+## Sign a PDF and fill PDF forms (second batch)
+
+| Case | Result |
+|---|---|
+| Sign a real Arabic PDF, typed signature "سامي جو" | `ar-doc-signed.pdf`, 30,233 bytes, page 612x792; rendered at 200 dpi and inspected: the name is drawn with joined letters, right to left, in the box the user dragged |
+| Sign through the UI (mobile viewport 430x900) | Page preview loaded, box dragged and resized with the mouse, `ar-doc-signed.pdf` downloaded from the result row; the placed signature is complete ("سامي جو") |
+| Form fields on `form-ar.pdf` | 4 fields read: `name` text, `notes` multiline text, `agree` checkbox, `city` dropdown |
+| Fill through the UI, Arabic name and Arabic note, Cairo in the dropdown, checkbox ticked | 2 fields filled, 2 Arabic values drawn; rendered output shows "سامي جو" in the name box, the full Arabic note inside the multiline box, the tick and Cairo |
+| A PDF with no form fields | The page answers in Arabic and English: no fillable fields, and fields inside a scan or image cannot be filled |
+
+Bugs found and fixed in this batch:
+1. Field type detection used `constructor.name`, which the minified pdf-lib mangles to `r`, `e`; no field matched. Replaced with `instanceof` against `PDFLib.PDFTextField/PDFCheckBox/PDFRadioGroup/PDFDropdown/PDFOptionList`.
+2. Arabic form values were drawn but invisible: the widget annotation paints over page content. The form is now flattened before the images are drawn, and the widget rectangles are read before flattening removes the fields (reading them afterwards silently produced an empty list, which is how the second bug hid the first).
+3. A typed Arabic signature lost its last letter: the canvas was measured before the Tajawal font finished loading, so it was too narrow and clipped the text. The canvas now waits for `document.fonts.load` before measuring.
+4. The signature was stretched to the box aspect. It is now fitted inside the box at its own proportions and centred.
+5. The placement box stayed hidden because it was never un-hidden, so the signature could not be dragged; it now appears as soon as a signature is typed or drawn.
+
+Known limit kept in the page: the flattened form cannot be edited after saving, and the Arabic values are an image over the field, not text inside it.
