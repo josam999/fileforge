@@ -534,30 +534,51 @@
     window.addEventListener('pointercancel', onUp);
   })();
 
+  function cropInk(c) {
+    var x = c.getContext('2d');
+    var d = x.getImageData(0, 0, c.width, c.height).data;
+    var minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+    for (var y = 0; y < c.height; y++) {
+      for (var px = 0; px < c.width; px++) {
+        if (d[(y * c.width + px) * 4 + 3] > 8) {
+          if (px < minX) minX = px; if (px > maxX) maxX = px;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return c;
+    var pad = 10;
+    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+    maxX = Math.min(c.width - 1, maxX + pad); maxY = Math.min(c.height - 1, maxY + pad);
+    var o = document.createElement('canvas');
+    o.width = maxX - minX + 1; o.height = maxY - minY + 1;
+    o.getContext('2d').drawImage(c, minX, minY, o.width, o.height, 0, 0, o.width, o.height);
+    return o;
+  }
+
   function typedSigPng(text) {
-    // Only the weights the page actually ships (400/500/700): a missing weight makes
-    // fonts.load resolve against the fallback and the canvas comes out too narrow.
+    // Only the weights the page ships (400/500/700). The canvas is made far wider than the
+    // measured text and then cropped to the ink, so a late-loading font can never clip a letter.
     var styles = [{ w: 500, skew: 0 }, { w: 400, skew: -0.18 }, { w: 700, skew: 0 }];
     var st = styles[SG.style] || styles[0];
-    var fs = 120, pad = 30;
+    var fs = 120;
     var font = st.w + ' ' + fs + 'px Tajawal, Tahoma, Arial, sans-serif';
-    // Wait for the font, otherwise the measured width is the fallback's and the text gets clipped.
     var ready = (document.fonts && document.fonts.load)
       ? Promise.all([document.fonts.load(font).catch(function () {}), document.fonts.ready.catch(function () {})])
       : Promise.resolve();
     return ready.then(function () {
-      var c = document.createElement('canvas'), x = c.getContext('2d');
-      x.font = font;
-      var tw = Math.max(x.measureText(text).width || fs, fs);
-      c.width = Math.max(16, Math.ceil(tw * (1 + Math.abs(st.skew))) + pad * 2);
-      c.height = Math.ceil(fs * 1.5) + pad * 2;
-      x = c.getContext('2d');
+      var c = document.createElement('canvas');
+      c.width = Math.ceil(fs * (String(text).length + 2));
+      c.height = Math.ceil(fs * 1.8);
+      var x = c.getContext('2d');
       x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle';
       x.fillStyle = '#0b1020';
       try { x.direction = 'rtl'; } catch (e) {}
       if (st.skew) x.setTransform(1, 0, st.skew, 1, -st.skew * (c.height / 2), 0);
       x.fillText(text, c.width / 2, c.height / 2);
-      return new Promise(function (res) { c.toBlob(function (b) { res(b); }, 'image/png'); });
+      var out = cropInk(c);
+      c.width = 0; c.height = 0;
+      return new Promise(function (res) { out.toBlob(function (b) { res(b); }, 'image/png'); });
     });
   }
 
