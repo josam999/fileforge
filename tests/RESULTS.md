@@ -180,3 +180,17 @@ Bugs found and fixed while doing this:
 5. The merge path called `embedJpg` on the library namespace instead of the document, which failed every encrypted merge.
 
 Still open: real phone, Safari and Firefox untested; the 277-page book has not been run through these four tools; compress of a very large scan is slow and memory-heavy on a weak phone.
+
+
+## Page organizer (delete, rotate, reorder)
+
+| Test | Input | Result |
+|---|---|---|
+| Drag reorder + rotate + delete | 2-page Arabic text PDF | dragged page 2 to the front, rotated 90 right, deleted page 1 -> 1 page, `pdfinfo` rot: 90, Arabic text still extractable |
+| Rotate 180 | same file | rot: 180 |
+| Scanned encrypted PDF | 3 pages | delete one page -> 2 pages at 612x1008, encrypted-file note shown |
+| Page count | same file | text went 2 -> 1 after the delete |
+| Empty list | delete every page | last delete button disabled; the core also refuses with NO_PAGES |
+| Out of range | item pointing past the last page | bilingual BAD_RANGE error |
+
+Thumbnails are lazy: an IntersectionObserver queues one page at a time, renders at 240 px, stores a small JPEG data URL and frees the canvas. Not measured on the 277-page book. Drag reorder is a mouse gesture; touch uses the arrow buttons. Real phone, Safari and Firefox still untested.
