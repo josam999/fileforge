@@ -4,7 +4,7 @@
   function curLang() { return document.documentElement.lang === 'en' ? 'en' : 'ar'; }
   function t(k) { var d = T[curLang()] || T.ar || {}; return d[k] != null ? d[k] : (T.ar && T.ar[k]) || k; }
 
-  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [] };
+  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [], sign: [], forms: [] };
   var current = 'img2pdf';
   var input = document.getElementById('toolFile');
   var root = document.getElementById('pdfTools');
@@ -52,9 +52,11 @@
       var good = tool === 'img2pdf' ? isImg(f) : isPdf(f);
       (good ? ok : bad).push(f);
     });
-    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark') state[tool] = ok.slice(0, 1);
+    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark' || tool === 'sign' || tool === 'forms') state[tool] = ok.slice(0, 1);
     else state[tool] = state[tool].concat(ok);
     render(tool);
+    if (tool === 'sign') { note('sign', '', ''); signLoad(state.sign[0]); }
+    if (tool === 'forms') { note('forms', '', ''); formsLoad(state.forms[0]); }
     if (tool === 'organize') {
       if (state.organize.length) orgLoad(state.organize[0]);
       else orgReset();
@@ -447,10 +449,286 @@
     orgCount();
   }
 
-  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark'].forEach(render);
+  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark', 'sign', 'forms'].forEach(render);
 
   var lb = document.getElementById('langBtn');
   if (lb) lb.addEventListener('click', function () {
     setTimeout(function () { ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark'].forEach(render); }, 0);
+  });
+
+  /* ---------- sign PDF ---------- */
+  var SG = { file: null, page: 0, pages: 1, png: null, style: 0, mode: 'type', frac: { x: 0.60, y: 0.80, w: 0.32, h: 0.10 } };
+
+  function signLoad(file) {
+    if (!file) return;
+    SG.file = file; SG.page = 0;
+    document.getElementById('signUI').hidden = false;
+    signRender(0);
+  }
+
+  function signRender(page) {
+    if (!SG.file) return;
+    var img = document.getElementById('signPageImg');
+    FF.tools.pagePreview(SG.file, page, 620).then(function (pv) {
+      SG.page = pv.page - 1; SG.pages = pv.pages;
+      img.src = pv.dataUrl;
+      document.getElementById('sigPageLbl').textContent = t('t_page') + ' ' + pv.page + ' / ' + pv.pages;
+      document.getElementById('sigPrev').disabled = pv.page <= 1;
+      document.getElementById('sigNext').disabled = pv.page >= pv.pages;
+      var go = function () { signPlace(); };
+      if (img.complete && img.naturalWidth) go(); else img.onload = go;
+    }).catch(function (e) { fail('sign', e); });
+  }
+
+  function signPlace() {
+    var stage = document.getElementById('signStage'), box = document.getElementById('signBox');
+    if (!stage || !box) return;
+    var img = document.getElementById('signPageImg');
+    var W = stage.clientWidth, H = img.clientHeight;
+    if (!W || !H) return;
+    box.hidden = false;
+    box.style.left = Math.round(SG.frac.x * W) + 'px';
+    box.style.top = Math.round(SG.frac.y * H) + 'px';
+    box.style.width = Math.round(SG.frac.w * W) + 'px';
+    box.style.height = Math.round(SG.frac.h * H) + 'px';
+  }
+
+  (function () {
+    var stage = document.getElementById('signStage'), box = document.getElementById('signBox'), grip = document.getElementById('signGrip');
+    if (!stage || !box || !grip) return;
+    var drag = null;
+    box.addEventListener('pointerdown', function (e) {
+      if (e.target === grip) return;
+      drag = { mode: 'move', x: e.clientX, y: e.clientY, left: box.offsetLeft, top: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
+      try { box.setPointerCapture(e.pointerId); } catch (er) {}
+      e.preventDefault();
+    });
+    grip.addEventListener('pointerdown', function (e) {
+      drag = { mode: 'size', x: e.clientX, y: e.clientY, left: box.offsetLeft, top: box.offsetTop, w: box.offsetWidth, h: box.offsetHeight };
+      try { grip.setPointerCapture(e.pointerId); } catch (er) {}
+      e.preventDefault(); e.stopPropagation();
+    });
+    window.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var img = document.getElementById('signPageImg');
+      var W = stage.clientWidth, H = img.clientHeight;
+      if (drag.mode === 'move') {
+        var l = Math.max(0, Math.min(W - drag.w, drag.left + (e.clientX - drag.x)));
+        var tp = Math.max(0, Math.min(H - drag.h, drag.top + (e.clientY - drag.y)));
+        box.style.left = Math.round(l) + 'px'; box.style.top = Math.round(tp) + 'px';
+      } else {
+        var w = Math.max(48, Math.min(W - drag.left, drag.w + (drag.x - e.clientX)));
+        var h = Math.max(18, Math.min(H - drag.top, drag.h + (drag.y - e.clientY)));
+        box.style.width = Math.round(w) + 'px'; box.style.height = Math.round(h) + 'px';
+      }
+      e.preventDefault();
+    });
+    function onUp() {
+      if (!drag) return;
+      var img = document.getElementById('signPageImg');
+      var W = stage.clientWidth, H = img.clientHeight;
+      if (W && H) SG.frac = { x: box.offsetLeft / W, y: box.offsetTop / H, w: box.offsetWidth / W, h: box.offsetHeight / H };
+      drag = null;
+    }
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  })();
+
+  function typedSigPng(text) {
+    var styles = [{ w: 600, skew: 0 }, { w: 400, skew: -0.18 }, { w: 800, skew: 0 }];
+    var st = styles[SG.style] || styles[0];
+    var fs = 120, pad = 30;
+    var font = st.w + ' ' + fs + 'px Tajawal, Tahoma, Arial, sans-serif';
+    // Wait for the font, otherwise the measured width is the fallback's and the text gets clipped.
+    var ready = (document.fonts && document.fonts.load) ? document.fonts.load(font).catch(function () {}) : Promise.resolve();
+    return ready.then(function () {
+      var c = document.createElement('canvas'), x = c.getContext('2d');
+      x.font = font;
+      var tw = Math.max(x.measureText(text).width || fs, fs);
+      c.width = Math.max(16, Math.ceil(tw * (1 + Math.abs(st.skew))) + pad * 2);
+      c.height = Math.ceil(fs * 1.5) + pad * 2;
+      x = c.getContext('2d');
+      x.font = font; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = '#0b1020';
+      try { x.direction = 'rtl'; } catch (e) {}
+      if (st.skew) x.setTransform(1, 0, st.skew, 1, -st.skew * (c.height / 2), 0);
+      x.fillText(text, c.width / 2, c.height / 2);
+      return new Promise(function (res) { c.toBlob(function (b) { res(b); }, 'image/png'); });
+    });
+  }
+
+  function setSigBlob(blob) {
+    if (!blob) return;
+    document.getElementById('signBoxImg').src = URL.createObjectURL(blob);
+    return blob.arrayBuffer().then(function (ab) { SG.png = new Uint8Array(ab); signPlace(); });
+  }
+
+  var sigText = document.getElementById('sigText');
+  if (sigText) sigText.addEventListener('input', function () {
+    var v = sigText.value.trim();
+    if (!v) { SG.png = null; document.getElementById('signBoxImg').removeAttribute('src'); return; }
+    typedSigPng(v).then(setSigBlob);
+  });
+  document.querySelectorAll('.sigstyle').forEach(function (b) {
+    b.addEventListener('click', function () {
+      SG.style = +b.getAttribute('data-style') || 0;
+      document.querySelectorAll('.sigstyle').forEach(function (x) { x.classList.toggle('on', x === b); });
+      if (sigText && sigText.value.trim()) typedSigPng(sigText.value.trim()).then(setSigBlob);
+    });
+  });
+
+  (function () {
+    var cv = document.getElementById('sigPad');
+    if (!cv) return;
+    var ctx = cv.getContext('2d');
+    ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b1020';
+    var drawing = false, last = null;
+    function pos(e) {
+      var r = cv.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+    }
+    cv.addEventListener('pointerdown', function (e) {
+      drawing = true; last = pos(e);
+      try { cv.setPointerCapture(e.pointerId); } catch (er) {}
+      e.preventDefault();
+    });
+    cv.addEventListener('pointermove', function (e) {
+      if (!drawing) return;
+      var p = pos(e);
+      ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      last = p; e.preventDefault();
+    });
+    function exportPad() {
+      var d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      var minX = cv.width, minY = cv.height, maxX = -1, maxY = -1;
+      for (var y = 0; y < cv.height; y++) {
+        for (var x = 0; x < cv.width; x++) {
+          if (d[(y * cv.width + x) * 4 + 3] > 8) {
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < 0) { SG.png = null; return; }
+      var pad = 8;
+      minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+      maxX = Math.min(cv.width - 1, maxX + pad); maxY = Math.min(cv.height - 1, maxY + pad);
+      var o = document.createElement('canvas');
+      o.width = maxX - minX + 1; o.height = maxY - minY + 1;
+      o.getContext('2d').drawImage(cv, minX, minY, o.width, o.height, 0, 0, o.width, o.height);
+      o.toBlob(function (b) { setSigBlob(b); }, 'image/png');
+    }
+    function end(e) { if (!drawing) return; drawing = false; exportPad(); }
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    cv.addEventListener('pointerleave', end);
+    var clr = document.getElementById('sigClear');
+    if (clr) clr.addEventListener('click', function () { ctx.clearRect(0, 0, cv.width, cv.height); SG.png = null; });
+  })();
+
+  (function () {
+    var tBtn = document.getElementById('sigModeType'), dBtn = document.getElementById('sigModeDraw');
+    var tp = document.getElementById('sigTypePane'), dp = document.getElementById('sigDrawPane');
+    if (!tBtn || !dBtn) return;
+    function setMode(m) {
+      SG.mode = m;
+      tBtn.classList.toggle('on', m === 'type'); dBtn.classList.toggle('on', m === 'draw');
+      tp.hidden = m !== 'type'; dp.hidden = m !== 'draw';
+      if (m === 'draw') { SG.png = null; }
+      else if (sigText && sigText.value.trim()) typedSigPng(sigText.value.trim()).then(setSigBlob);
+    }
+    tBtn.addEventListener('click', function () { setMode('type'); });
+    dBtn.addEventListener('click', function () { setMode('draw'); });
+  })();
+
+  var signRun = document.getElementById('signRun');
+  if (signRun) signRun.addEventListener('click', function () {
+    if (!SG.file) { note('sign', t('t_needfiles'), 'bad'); return; }
+    if (!SG.png) { note('sign', t('t_need_sign'), 'bad'); return; }
+    signRun.disabled = true;
+    var p = prog('sign');
+    FF.tools.signPdf(SG.file, { png: SG.png, page: SG.page, rect: SG.frac }).then(function (r) {
+      var extra = document.createElement('div');
+      extra.className = 'sizes';
+      extra.textContent = t('t_page') + ' ' + r.page + ' / ' + r.pages + ' \u00b7 ' + t('n_pdf_signed');
+      showResult('sign', r, extra);
+    }).catch(function (e) { fail('sign', e); }).then(function () { signRun.disabled = false; });
+  });
+
+  /* ---------- fill PDF forms ---------- */
+  function formsLoad(file) {
+    if (!file) return;
+    var ui = document.getElementById('formUI'), box = document.getElementById('formFields');
+    box.innerHTML = ''; ui.hidden = true;
+    var res = root.querySelector('[data-res="forms"]');
+    if (res) res.innerHTML = '';
+    FF.tools.formFields(file).then(function (r) {
+      if (!r.count) { note('forms', t('t_no_fields'), 'sizes'); return; }
+      ui.hidden = false;
+      r.fields.forEach(function (f, i) {
+        var d = document.createElement('div');
+        d.className = 'fld' + (f.type === 'check' ? ' fldcheck' : '');
+        var lab = document.createElement('label');
+        lab.setAttribute('for', 'ff' + i);
+        lab.textContent = f.name;
+        var typ = document.createElement('span');
+        typ.className = 'fldtype';
+        typ.textContent = ' \u00b7 ' + t('t_ftype_' + f.type);
+        lab.appendChild(typ);
+        var el;
+        if (f.type === 'text') {
+          el = f.multiline ? document.createElement('textarea') : document.createElement('input');
+          if (!f.multiline) el.type = 'text';
+          el.value = f.value || '';
+          d.appendChild(lab); d.appendChild(el);
+        } else if (f.type === 'check') {
+          el = document.createElement('input'); el.type = 'checkbox'; el.checked = !!f.value;
+          var wrap = document.createElement('label');
+          wrap.className = 'fldcheck';
+          wrap.appendChild(el); wrap.appendChild(lab);
+          d.appendChild(wrap);
+        } else {
+          el = document.createElement('select');
+          var opts = (f.options || []).slice();
+          var e0 = document.createElement('option');
+          e0.value = ''; e0.textContent = t('t_choose');
+          el.appendChild(e0);
+          opts.forEach(function (o) {
+            var op = document.createElement('option');
+            op.value = o; op.textContent = o;
+            if (o === f.value) op.selected = true;
+            el.appendChild(op);
+          });
+          d.appendChild(lab); d.appendChild(el);
+        }
+        el.id = 'ff' + i;
+        el.setAttribute('data-fname', f.name);
+        box.appendChild(d);
+      });
+    }).catch(function (e) { fail('forms', e); });
+  }
+
+  function formValues() {
+    var out = {};
+    document.querySelectorAll('#formFields [data-fname]').forEach(function (el) {
+      var n = el.getAttribute('data-fname');
+      if (el.type === 'checkbox') out[n] = el.checked;
+      else out[n] = el.value;
+    });
+    return out;
+  }
+
+  var formsRun = document.getElementById('formsRun');
+  if (formsRun) formsRun.addEventListener('click', function () {
+    if (!state.forms.length) { note('forms', t('t_needfiles'), 'bad'); return; }
+    formsRun.disabled = true;
+    var p = prog('forms');
+    FF.tools.fillForm(state.forms[0], { values: formValues() }).then(function (r) {
+      var extra = document.createElement('div');
+      extra.className = 'sizes';
+      var msg = (r.drawn && r.drawn.length) ? t('n_pdf_filled_drawn') : t('n_pdf_filled');
+      extra.textContent = (r.filled || 0) + ' ' + t('t_fields_filled') + ' \u00b7 ' + msg;
+      showResult('forms', r, extra);
+    }).catch(function (e) { fail('forms', e); }).then(function () { formsRun.disabled = false; });
   });
 })();
