@@ -50,6 +50,15 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 
 Damaged or wrongly named files are refused with a plain Arabic and English message instead of a raw library error: invalid PDF, invalid Word document, invalid Excel workbook, password-protected PDF, empty (0-byte) file, empty text. Scanned PDFs offer OCR instead of producing an empty document. A low-confidence OCR result is flagged in the result row so it is not taken as correct text.
 
+## Works offline / يعمل بدون إنترنت
+
+FileForge is a PWA. After the first visit the app shell and the conversion libraries are cached, so it opens and converts with no network, and it can be added to the home screen (Android Chrome offers install; iOS uses Share -> Add to Home Screen).
+
+- HTML, our own JS and CSS are network-first, so a new deploy reaches you on the next online visit. Vendor libraries and icons are cache-first and version-pinned.
+- The cache is versioned in `sw.js` (`VERSION`). Activating a new version deletes every older cache, so an old build cannot be served.
+- The worker only handles same-origin GETs without a query string. Your files never leave the browser, so there is nothing of yours in the cache.
+- OCR is not precached (13 MB of engine and language data): it needs one online use before it works offline.
+
 ## Run locally
 
 ```
