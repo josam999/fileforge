@@ -52,9 +52,13 @@
       var good = tool === 'img2pdf' ? isImg(f) : isPdf(f);
       (good ? ok : bad).push(f);
     });
-    if (tool === 'split' || tool === 'compress') state[tool] = ok.slice(0, 1);
+    if (tool === 'split' || tool === 'compress' || tool === 'organize') state[tool] = ok.slice(0, 1);
     else state[tool] = state[tool].concat(ok);
     render(tool);
+    if (tool === 'organize') {
+      if (state.organize.length) orgLoad(state.organize[0]);
+      else orgReset();
+    }
     if (bad.length) note(tool, t('t_badtype'), 'bad');
   });
 
@@ -188,6 +192,12 @@
         var ranges = document.getElementById('tRanges').value;
         if (!perPage && !ranges.trim()) { btn.disabled = false; note(tool, t('t_norange'), 'bad'); return; }
         job = FF.tools.splitPdf(files[0], { perPage: perPage, ranges: ranges, onProgress: p });
+      } else if (tool === 'organize') {
+        if (!org.items.length) { btn.disabled = false; note(tool, t('t_needfiles'), 'bad'); return; }
+        job = FF.tools.organizePdf(files[0], {
+          items: org.items.map(function (it) { return { src: it.src, rot: it.rot || 0 }; }),
+          onProgress: p
+        });
       } else {
         job = FF.tools.compressPdf(files[0], {
           quality: +document.getElementById('tPdfQ').value,
@@ -240,6 +250,156 @@
     var a = document.getElementById(pair[0]), b = document.getElementById(pair[1]);
     if (a && b) a.addEventListener('input', function () { b.textContent = a.value; });
   });
+
+  /* ---- page organizer ---- */
+  var org = { file: null, doc: null, items: [], thumbs: {}, q: [], busy: false, io: null };
+
+  function orgCount() {
+    var el = document.getElementById('orgCount');
+    if (el) el.textContent = t('t_count') + ': ' + org.items.length;
+  }
+
+  function orgReset() {
+    org = { file: null, doc: null, items: [], thumbs: {}, q: [], busy: false, io: org.io };
+    var g = document.getElementById('orgGrid');
+    if (g) g.innerHTML = '';
+    orgCount();
+  }
+
+  function orgLoad(file) {
+    orgReset();
+    org.file = file;
+    FF.tools.loadPdf(file).then(function (doc) {
+      org.doc = doc;
+      var n = doc.numPages;
+      for (var i = 1; i <= n; i++) org.items.push({ src: i, rot: 0 });
+      orgDraw();
+    }).catch(function (e) {
+      var box = document.querySelector('[data-res="organize"]');
+      box.innerHTML = '';
+      var d = document.createElement('div');
+      d.className = 'bad';
+      d.textContent = (e && e.message) ? e.message : t('failed');
+      box.appendChild(d);
+    });
+  }
+
+  function orgPump() {
+    if (org.busy || !org.q.length || !org.doc) return;
+    var job = org.q.shift();
+    org.busy = true;
+    org.doc.getPage(job.src).then(function (page) {
+      var v0 = page.getViewport({ scale: 1 });
+      var scale = 240 / Math.max(v0.width, v0.height);
+      var vp = page.getViewport({ scale: scale });
+      var rot = ((job.rot % 360) + 360) % 360;
+      var swap = rot === 90 || rot === 270;
+      var c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(swap ? vp.height : vp.width));
+      c.height = Math.max(1, Math.round(swap ? vp.width : vp.height));
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.rotate(rot * Math.PI / 180);
+      ctx.translate(-vp.width / 2, -vp.height / 2);
+      return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+        org.thumbs[job.key] = c.toDataURL('image/jpeg', 0.7);
+        c.width = 0; c.height = 0;
+        if (job.img.isConnected) job.img.src = org.thumbs[job.key];
+      });
+    }).catch(function () {}).then(function () {
+      org.busy = false;
+      orgPump();
+    });
+  }
+
+  function orgWant(item, img) {
+    var key = item.src + ':' + (item.rot || 0);
+    if (org.thumbs[key]) { img.src = org.thumbs[key]; return; }
+    for (var i = 0; i < org.q.length; i++) if (org.q[i].key === key && org.q[i].img === img) return;
+    org.q.push({ key: key, src: item.src, rot: item.rot || 0, img: img });
+    orgPump();
+  }
+
+  function orgMove(from, to) {
+    if (to < 0 || to >= org.items.length || from === to) return;
+    var x = org.items.splice(from, 1)[0];
+    org.items.splice(to, 0, x);
+    orgDraw();
+  }
+
+  function orgDraw() {
+    var grid = document.getElementById('orgGrid');
+    if (!grid) return;
+    if (org.io) org.io.disconnect();
+    grid.innerHTML = '';
+    org.io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (!en.isIntersecting) return;
+        var card = en.target;
+        var img = card.querySelector('img');
+        if (img && !img.getAttribute('src')) orgWant(org.items[+card.getAttribute('data-i')], img);
+        org.io.unobserve(card);
+      });
+    }, { rootMargin: '200px' });
+
+    org.items.forEach(function (it, i) {
+      var card = document.createElement('div');
+      card.className = 'orgcard';
+      card.setAttribute('data-i', String(i));
+      card.setAttribute('draggable', 'true');
+      var th = document.createElement('div');
+      th.className = 'orgthumb';
+      var img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      var num = document.createElement('span');
+      num.className = 'orgnum';
+      num.textContent = String(i + 1);
+      th.appendChild(img);
+      th.appendChild(num);
+      card.appendChild(th);
+
+      var ctl = document.createElement('div');
+      ctl.className = 'orgctl';
+      function mkbtn(label, title, disabled, fn) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        b.disabled = !!disabled;
+        b.addEventListener('click', function (ev) { ev.stopPropagation(); fn(); });
+        return b;
+      }
+      ctl.appendChild(mkbtn('\u25c0', t('t_moveR'), i === 0, function () { orgMove(i, i - 1); }));
+      ctl.appendChild(mkbtn('\u25b6', t('t_moveL'), i === org.items.length - 1, function () { orgMove(i, i + 1); }));
+      ctl.appendChild(mkbtn('\u21ba', t('t_rotL'), false, function () { it.rot = ((it.rot || 0) + 270) % 360; orgDraw(); }));
+      ctl.appendChild(mkbtn('\u21bb', t('t_rotR'), false, function () { it.rot = ((it.rot || 0) + 90) % 360; orgDraw(); }));
+      ctl.appendChild(mkbtn('\u00d7', t('remove'), org.items.length < 2, function () {
+        org.items.splice(i, 1);
+        orgDraw();
+      }));
+      card.appendChild(ctl);
+
+      card.addEventListener('dragstart', function (ev) {
+        card.classList.add('drag');
+        try { ev.dataTransfer.setData('text/plain', String(i)); ev.dataTransfer.effectAllowed = 'move'; } catch (e) {}
+      });
+      card.addEventListener('dragend', function () { card.classList.remove('drag'); });
+      card.addEventListener('dragover', function (ev) { ev.preventDefault(); });
+      card.addEventListener('drop', function (ev) {
+        ev.preventDefault();
+        var from = parseInt(ev.dataTransfer.getData('text/plain'), 10);
+        if (!isNaN(from)) orgMove(from, i);
+      });
+
+      grid.appendChild(card);
+      org.io.observe(card);
+    });
+    orgCount();
+  }
 
   ['img2pdf', 'merge', 'split', 'compress'].forEach(render);
 

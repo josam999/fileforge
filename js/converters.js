@@ -396,7 +396,7 @@
     pages.forEach(function (pg, i) {
       var pn = 3 + i * 3, cn = pn + 1, im = pn + 2;
       var W = pg.pw || 595.28, H = pg.ph || 841.89;
-      obj(pn, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + cn + ' 0 R >>');
+      obj(pn, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + ']' + (pg.rot ? ' /Rotate ' + pg.rot : '') + ' /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + cn + ' 0 R >>');
       var cs = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /Im0 Do Q';
       obj(cn, '<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream');
       offsets[im] = len;
@@ -1024,6 +1024,7 @@
 
 
   /* ---------- PDF tools: images to PDF, merge, split, compress ---------- */
+  var MSG_NOPAGES = 'لا توجد صفحات في الملف الناتج. احتفظ بصفحة واحدة على الأقل. / The output has no pages. Keep at least one page.';
   var MSG_BADRANGE = 'نطاق الصفحات غير صحيح. اكتب أرقام الصفحات بهذا الشكل: 1-3,5,8 (الملف فيه NUM صفحة). / Invalid page range. Write page numbers like 1-3,5,8 (the file has NUM pages).';
 
   function loadPdfLib() {
@@ -1257,6 +1258,46 @@
     }).catch(function (e) { throw pdfLibFail(e); });
   }
 
+  function organizePdf(file, o) {
+    o = o || {};
+    var items = o.items || [];
+    if (!items.length) return Promise.reject(codedError(MSG_NOPAGES, 'NO_PAGES'));
+    return loadPdfLib().then(function (PDFLib) {
+      return loadPdfDoc(PDFLib, file).then(function (src) {
+        var n = src.getPageCount();
+        items.forEach(function (it) { if (!(it.src >= 1 && it.src <= n)) throw badRange(n); });
+        if (src.isEncrypted) {
+          return rasterPages(file, {
+            quality: 85, maxDim: 1600, pages: items.map(function (i) { return i.src; }), onProgress: o.onProgress
+          }).then(function (rps) {
+            rps.forEach(function (pg, k) { pg.rot = items[k].rot || 0; });
+            var blob = buildPdfFromJpegs(rps);
+            return { blob: blob, name: base(file.name) + '-organized.pdf', pages: rps.length, note: 'enc-raster' };
+          });
+        }
+        return PDFLib.PDFDocument.create().then(function (out) {
+          var chain = Promise.resolve();
+          items.forEach(function (it, k) {
+            chain = chain.then(function () {
+              return out.copyPages(src, [it.src - 1]).then(function (pp) {
+                var pg = pp[0];
+                var cur = (pg.getRotation() && pg.getRotation().angle) || 0;
+                pg.setRotation(PDFLib.degrees(((cur + (it.rot || 0)) % 360 + 360) % 360));
+                out.addPage(pg);
+                if (o.onProgress) o.onProgress((k + 1) / items.length);
+              });
+            });
+          });
+          return chain.then(function () { return out.save(); }).then(function (bytes) {
+            return { blob: new Blob([bytes], { type: 'application/pdf' }), name: base(file.name) + '-organized.pdf', pages: items.length };
+          });
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function loadPdf(file) { return openPdf(file); }
+
   function compressPdf(file, o) {
     o = o || {};
     return rasterPages(file, { quality: o.quality || 70, maxDim: o.maxDim || 1600, onProgress: o.onProgress }).then(function (pages) {
@@ -1319,7 +1360,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf },
     _internal: { checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);

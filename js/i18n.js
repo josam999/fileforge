@@ -45,6 +45,12 @@ window.I18N = {
     t_norange: 'اكتب نطاق صفحات أو اختر «ملف لكل صفحة».',
     t_badtype: 'تم تجاهل بعض الملفات لأن نوعها غير مناسب لهذه الأداة.',
     t_ready: 'جاهز للتنزيل',
+    t_organize: 'ترتيب الصفحات',
+    t_organize_help: 'أضف ملف PDF، ثم احذف الصفحات أو دوّرها أو رتّبها بالسحب أو بالأزرار، ونزّل الملف الجديد. الصور المصغّرة تُرسم عند ظهورها فقط.',
+    t_orgRun: 'أنشئ PDF بالترتيب الجديد',
+    t_dragHint: 'اسحب البطاقة أو استخدم الأسهم',
+    t_count: 'عدد الصفحات',
+    t_rotL: 'تدوير لليسار', t_rotR: 'تدوير لليمين', t_moveL: 'تحريك بعد', t_moveR: 'تحريك قبل',
     n_enc_raster: 'تنبيه: الملف الأصلي مشفّر، فتم رسم صفحاته كصور ليعمل. النص في هذه الصفحات غير قابل للتحديد.'
   },
   en: {
@@ -93,6 +99,12 @@ window.I18N = {
     t_norange: 'Type page ranges or choose one file per page.',
     t_badtype: 'Some files were skipped because their type does not fit this tool.',
     t_ready: 'Ready to download',
+    t_organize: 'Organize pages',
+    t_organize_help: 'Add a PDF, then delete, rotate or reorder its pages by dragging or with the buttons, and download the new file. Thumbnails are drawn only as they scroll into view.',
+    t_orgRun: 'Build the new PDF',
+    t_dragHint: 'Drag a card, or use the arrows',
+    t_count: 'Pages',
+    t_rotL: 'Rotate left', t_rotR: 'Rotate right', t_moveL: 'Move later', t_moveR: 'Move earlier',
     n_enc_raster: 'Note: the original file is encrypted, so its pages were drawn as images. Text on those pages is not selectable.'
   }
 };
