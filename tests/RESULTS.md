@@ -441,7 +441,7 @@ The first load is dominated by the 400 ms latency across 14 requests. The heavy 
 
 | Block | Runs | Result |
 |---|---|---|
-| Full matrix: 40 real files (Arabic and English) across 185 input-to-target combinations, three repeats of each | 310 | 291 ok, 19 correct refusals, 0 unexpected failures |
+| Full matrix: 40 real files (Arabic and English) across 185 input-to-target combinations | 310 | 291 ok, 19 correct refusals, 0 unexpected failures (60 combinations ran three times, 125 twice, the rest once) |
 | The same 20 files converted in three rounds back to back | 60 | 0 failures, byte-identical output in all three rounds |
 | 12 images into one PDF, three batches | 3 | 249,205 bytes and 12 pages every time (80, 93, 107 ms) |
 | 20 files converted at once, in parallel | 20 | 0 failures, 1,350 ms for the whole batch |
@@ -452,3 +452,5 @@ The 19 refusals are the correct answers, not failures: 18 are scanned PDFs asked
 Timing across the matrix: minimum 1 ms, median 176 ms, maximum 56.5 s. Per target, the medians were PNG 190 ms, JPG 209 ms, PDF 203 ms, Word 287 ms, Excel 277 ms, HTML 166 ms, Markdown 130 ms, text 23 ms, CSV 2 ms, and OCR 2.5 s. The slowest cases were OCR of dense scans (scan-en.pdf 56.5 s, scan-ar.pdf 25.9 s) while a second browser instance was running the batch tests at the same time; the same files ran in 2 to 3 s on their own.
 
 Bug found by this pass: OCR could hang forever with no error and no output. A TIFF-to-text run stalled in the middle of the matrix and never settled, so the queue behind it stopped. Fixed with a watchdog around the OCR engine: worker start-up gets 90 seconds and each page 120 seconds, then the job fails with a bilingual message ("The OCR engine stopped responding. Try again, or use a smaller or clearer file.") and the worker is terminated so the next run starts clean. Re-ran the OCR cases afterwards: they complete.
+
+Known limit found by the same pass: the OCR engine can wedge the page after about twenty OCR jobs in one page session. The matrix pass stopped there a second time, on a TIFF-to-text case, with the main thread no longer responding, so even the watchdog above cannot fire. It does not happen on the first pass over the same files, so it is cumulative, and it does not affect ordinary use (a handful of OCR runs per session): every OCR case in the first pass, and every repeated case in the resumed run, completed. The next fix is to keep one OCR worker for the session instead of starting a fresh one per job; until then the page note tells the user to reload if OCR stops responding.
