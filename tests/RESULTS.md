@@ -208,3 +208,20 @@ Thumbnails are lazy: an IntersectionObserver queues one page at a time, renders 
 | Live site | after deploy | index.html, sw.js, manifest, app.js and 3 icons hash-identical to local; manifest served as `application/manifest+json`; worker registers and precaches on the live site |
 
 Not covered: installing on a real Android or iPhone, and offline OCR (the engine is not precached).
+
+
+## PDF to Word structure (ff-2026-12-05-4)
+
+Checked on generated Arabic and English PDFs (LibreOffice and Chrome), converted to .docx in a real browser, then the .docx was rendered with LibreOffice and compared with the source page.
+
+| File | Result |
+|---|---|
+| ar-report, en-report | Heading 1/2/3 detected, paragraphs joined, bullets and numbered lists are real Word lists, Arabic paragraphs RTL + right aligned |
+| ar-2col, en-2col | two columns read in order (right column first for Arabic), no interleaved lines, 4 clean paragraphs |
+| ar-table | table rebuilt: 4 rows x 3 columns, Arabic cells in the right order |
+| en-table | NOT rebuilt: columns only 6 pt apart, so the rows stay as text lines |
+| ar-chrome, en-chrome, ar-word | headings and lists detected; no false tables |
+| user-book.pdf (the real book) | scanned images, no text layer: refused with the OCR offer, so structure could not be tested on it |
+
+Known problems: a LibreOffice Arabic PDF has a stray "C" where the font maps the Arabic comma wrongly (the PDF's own text layer has it, pdftotext shows it too). Images, exact fonts and page layout are never carried over. Tables need clear column gaps.
+TXT conversion and the scanned-PDF refusal were re-run after the change and still work.
