@@ -225,3 +225,20 @@ Checked on generated Arabic and English PDFs (LibreOffice and Chrome), converted
 
 Known problems: a LibreOffice Arabic PDF has a stray "C" where the font maps the Arabic comma wrongly (the PDF's own text layer has it, pdftotext shows it too). Images, exact fonts and page layout are never carried over. Tables need clear column gaps.
 TXT conversion and the scanned-PDF refusal were re-run after the change and still work.
+
+
+## PDF to Excel (ff-2026-12-05-5)
+
+Test PDFs made with Chrome, converted in a real browser, then the .xlsx opened with openpyxl and LibreOffice (CSV export) to check values, types and sheet names.
+
+| File | Result |
+|---|---|
+| ar-table (Arabic, 4 cols x 5 rows) | 1 sheet `Page 1 - Table 1`, RTL sheet, header kept, 7 numbers (1250.5 `#,##0.00`, percentages as 0.15 `0%`, -3% negative), 4 real dates, "007" kept as text, Arabic text intact, column order as in the PDF |
+| en-table (English, dd/mm/yyyy dates) | 1 sheet, 8 numbers, 4 dates (day first because the column has 15/01 and 20/02), percentages and negative OK |
+| two (2 tables on one page) | 2 sheets `Page 1 - Table 1` and `Page 1 - Table 2`, each with its own header |
+| mixed (table, text page, table) | 2 sheets (`Page 1 - Table 1`, `Page 3 - Table 1`); page 2 is reported as having no table, no empty sheet |
+| none (text only) | refused with a bilingual message, no file |
+| merged (colspan header, empty cell, spanning row) | 1 sheet 5x3: values and numbers right, but the merged cells are not merged (text in the first cell, the rest empty) |
+| scanned image PDF | refused (existing scanned PDF rule) |
+
+Not covered: tables that span pages (each page is its own sheet), tables with very tight columns (they stay undetected), real-world scanned or bank-statement PDFs.
