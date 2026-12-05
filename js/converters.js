@@ -233,7 +233,7 @@
           var tx0 = Math.min.apply(null, rows.slice(i, j).map(function (r) { return r.cells[0].x0; })), tx1 = Math.max.apply(null, rows.slice(i, j).map(function (r) { return r.cells[r.cells.length - 1].x1; }));
           var fit = function (row) {
             var rx0 = Math.min.apply(null, row.items.map(function (t) { return t.x; })), rx1 = Math.max.apply(null, row.items.map(function (t) { return t.x + t.w; }));
-            if (rx0 < tx0 - 6 || rx1 > tx1 + 6) return null;
+            if (rx0 < tx0 - 20 || rx1 > tx1 + 20) return null;
             if (row.cells.length === nc && sameCols(ref, row)) return row.cells;
             var cs = []; for (var z = 0; z < nc; z++) cs.push({ items: [], x0: 1e9, x1: -1e9 });
             row.items.forEach(function (it) {
@@ -260,7 +260,7 @@
           i = j; flowStart = j; continue;
         }
       }
-      if (rows[i].cells.length >= 2) {
+      if (rows[i].cells.length >= 2 || (i + 1 < rows.length && rows[i + 1].cells.length >= 2 && rows[i].items.length >= 2)) {
         // looser pass: neighbouring cells may touch in some rows, so re-split every row by the widest row's column bands
         var k3 = i + 1;
         while (k3 < rows.length && rows[k3].cells.length >= 2 && rows[k3 - 1].y - rows[k3].y < Math.max(rows[k3].h, rows[k3 - 1].h) * 3.2) k3++;
@@ -270,7 +270,7 @@
           var nc2 = ref2.cells.length, b2 = [];
           for (var q3 = 0; q3 < nc2 - 1; q3++) b2.push((ref2.cells[q3].x1 + ref2.cells[q3 + 1].x0) / 2);
           var t0 = ref2.cells[0].x0, t1 = ref2.cells[nc2 - 1].x1, okAll = true, fitted = [];
-          for (var q4 = i; q4 < k3 && okAll; q4++) {
+          for (var q4 = i; q4 < k3; q4++) {
             var R2 = rows[q4], cs2 = [];
             for (var z2 = 0; z2 < nc2; z2++) cs2.push({ items: [], x0: 1e9, x1: -1e9 });
             R2.items.forEach(function (it) {
@@ -279,9 +279,10 @@
             });
             var filled = cs2.filter(function (c) { return c.items.length; }).length;
             var rx0 = Math.min.apply(null, R2.items.map(function (t) { return t.x; })), rx1 = Math.max.apply(null, R2.items.map(function (t) { return t.x + t.w; }));
-            if (filled < 2 || rx0 < t0 - 6 || rx1 > t1 + 6 || filled < nc2 - 1) okAll = false;
+            if (filled < 2 || rx0 < t0 - 20 || rx1 > t1 + 20 || filled < nc2 - 1) { k3 = q4; break; }
             fitted.push(cs2);
           }
+          if (fitted.length < 3) okAll = false;
           if (okAll) {
             flow(flowStart, i);
             var trs2 = [], all2 = '';
