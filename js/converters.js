@@ -2772,6 +2772,169 @@
       });
     });
   }
+  /* ---------- signing and forms ---------- */
+  var MSG_NEED_SIGN = 'أنشئ التوقيع أولًا (ارسمه أو اكتبه) ثم اضغط الزر. / Create the signature first (draw it or type it), then press the button.';
+  var MSG_NO_FIELDS = 'هذا الملف لا يحتوي على حقول نموذج قابلة للتعبئة، فلا يوجد ما يُملأ. لو كان النموذج صورة ممسوحة ضوئيًا فلا يمكن تعبئته هنا؛ املأه يدويًا أو استخدم نسخة فيها حقول حقيقية. / This file has no fillable form fields, so there is nothing to fill. If the form is a scanned image it cannot be filled here: fill it by hand, or use a version that has real fields.';
+
+  function isAsciiText(v) { return /^[\x20-\x7E\t\r\n]*$/.test(String(v)); }
+
+  function fieldKind(L, f) {
+    if (L.PDFTextField && f instanceof L.PDFTextField) return 'text';
+    if (L.PDFCheckBox && f instanceof L.PDFCheckBox) return 'check';
+    if (L.PDFRadioGroup && f instanceof L.PDFRadioGroup) return 'radio';
+    if (L.PDFDropdown && f instanceof L.PDFDropdown) return 'dropdown';
+    if (L.PDFOptionList && f instanceof L.PDFOptionList) return 'optionlist';
+    return 'other';
+  }
+
+  // One page of a PDF as a PNG the page can show, for placing things on it.
+  function pagePreview(file, index, maxWidth) {
+    return openPdf(file).then(function (pdf) {
+      var n = Math.max(1, Math.min(pdf.numPages, (index || 0) + 1));
+      return pdf.getPage(n).then(function (page) {
+        var b0 = page.getViewport({ scale: 1 });
+        var scale = Math.min(3, Math.max(0.5, (maxWidth || 620) / b0.width));
+        var vp = page.getViewport({ scale: scale });
+        var c = document.createElement('canvas');
+        c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        return page.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise.then(function () {
+          var out = { dataUrl: c.toDataURL('image/png'), width: c.width, height: c.height, pageWidth: b0.width, pageHeight: b0.height, pages: pdf.numPages, page: n };
+          c.width = 0; c.height = 0;
+          return out;
+        });
+      });
+    });
+  }
+
+  function signPdf(file, o) {
+    o = o || {};
+    if (!o.png) return Promise.reject(codedError(MSG_NEED_SIGN, 'NEED_SIGN'));
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        var pages = doc.getPages();
+        var page = pages[Math.max(0, Math.min(pages.length - 1, o.page || 0))];
+        return doc.embedPng(new Uint8Array(o.png)).then(function (img) {
+          var pw = page.getWidth(), ph = page.getHeight();
+          var rect = o.rect || { x: 0.6, y: 0.75, w: 0.25, h: 0.08 };
+          var boxW = rect.w * pw, boxH = rect.h * ph;
+          // Keep the signature's own proportions inside the chosen box, centred, so it is never stretched.
+          var ar = (img.width && img.height) ? img.width / img.height : 4;
+          var w = boxW, h = w / ar;
+          if (h > boxH) { h = boxH; w = h * ar; }
+          var x = rect.x * pw + (boxW - w) / 2;
+          var y = ph - (rect.y * ph) - boxH + (boxH - h) / 2;
+          page.drawImage(img, { x: x, y: y, width: w, height: h });
+          return doc.save().then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-signed.pdf', note: 'pdf-signed', pages: pages.length, page: (o.page || 0) + 1, after: blob.size, before: file.size };
+          });
+        });
+      });
+    });
+  }
+
+  function formFields(file) {
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      return pdfPagesReady(r[0], file).then(function (doc) {
+        var L = r[0];
+        var form = doc.getForm();
+        var fields = form.getFields().map(function (f) {
+          var t = fieldKind(L, f);
+          var info = { name: f.getName(), type: t, value: '', options: null, multiline: false };
+          try {
+            if (t === 'text') { info.value = f.getText() || ''; info.multiline = f.isMultiline(); }
+            else if (t === 'check') { info.value = f.isChecked(); }
+            else if (t === 'radio') { info.options = f.getOptions() || []; info.value = f.getSelected() || ''; }
+            else if (t === 'dropdown' || t === 'optionlist') { info.options = f.getOptions() || []; var sel = f.getSelected(); info.value = (sel && sel[0]) || ''; }
+          } catch (e) { info.error = true; }
+          return info;
+        });
+        return { count: fields.length, fields: fields, pages: doc.getPageCount() };
+      });
+    });
+  }
+
+  function fillForm(file, o) {
+    o = o || {};
+    var vals = o.values || {};
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        var form = doc.getForm();
+        var pending = [], drawn = [], applied = 0, failed = [];
+        form.getFields().forEach(function (f) {
+          var name = f.getName();
+          if (!(name in vals)) return;
+          var v = vals[name], t = fieldKind(PDFLib, f);
+          try {
+            if (t === 'text') {
+              var txt = String(v == null ? '' : v);
+              if (!txt) { f.setText(''); applied++; return; }
+              if (isAsciiText(txt)) { f.setText(txt); applied++; }
+              else {
+                // Resolve the widget rectangle now: flattening removes the field afterwards.
+                var w0 = null, rc = null;
+                try { w0 = (f.acroField.getWidgets() || [])[0] || null; if (w0) rc = w0.getRectangle(); } catch (e) {}
+                pending.push({ field: f, text: txt, rect: rc, widget: w0 });
+              }
+            } else if (t === 'check') {
+              if (v) f.check(); else f.uncheck();
+              applied++;
+            } else if (t === 'radio') {
+              if (v) { f.select(String(v)); applied++; }
+            } else if (t === 'dropdown' || t === 'optionlist') {
+              if (v) { f.select(String(v)); applied++; }
+            }
+          } catch (e) { failed.push(name); }
+        });
+        try { form.updateFieldAppearances(); } catch (e) {}
+        // Flatten first: a widget annotation paints over the page, so an image drawn
+        // underneath it would be hidden. After flattening the box is part of the page.
+        var flattened = false;
+        try { form.flatten(); flattened = true; } catch (e) {}
+        var pages = doc.getPages();
+        var chain = Promise.resolve();
+        // A PDF form field cannot carry shaped Arabic from the browser, so those values are
+        // drawn on the page as an image instead: the visible text is correct and right to left.
+        pending.forEach(function (p) {
+          chain = chain.then(function () {
+            if (!p.rect) return;
+            var rect = p.rect, ref = null;
+            try { ref = p.widget.P(); } catch (e) {}
+            var page = pages.filter(function (pg) { return pg.ref === ref; })[0] || pages[0];
+            return textPng(p.text, { size: 40, color: '#111111', pad: 6, direction: 'rtl' }).then(function (img) {
+              return readBlob(img.blob).then(function (buf) {
+                return doc.embedPng(new Uint8Array(buf)).then(function (png) {
+                  var maxW = Math.max(4, rect.width - 6), maxH = Math.max(4, rect.height * 0.8);
+                  var scale = Math.min(maxW / img.w, maxH / img.h);
+                  var dw = img.w * scale, dh = img.h * scale;
+                  page.drawImage(png, {
+                    x: rect.x + rect.width - dw - 3,
+                    y: rect.y + (rect.height - dh) / 2,
+                    width: dw, height: dh
+                  });
+                  drawn.push(p.field.getName());
+                });
+              });
+            });
+          });
+        });
+        return chain.then(function () { return doc.save(); }).then(function (bytes) {
+          var blob = blobOf(bytes, 'application/pdf');
+          return {
+            blob: blob, name: base(file.name) + '-filled.pdf',
+            note: drawn.length ? 'pdf-filled-drawn' : 'pdf-filled',
+            filled: applied, drawn: drawn, failed: failed,
+            after: blob.size, before: file.size, flattened: flattened
+          };
+        });
+      });
+    });
+  }
+
   function readBlob(b) {
     return new Response(b).arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
   }
@@ -3397,7 +3560,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
