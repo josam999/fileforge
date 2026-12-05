@@ -64,6 +64,63 @@
     <ul id="list" class="list"></ul>
   </section>
 
+  <section class="card ptools" id="pdfTools">
+    <h2 data-i18n="t_title"></h2>
+    <p class="muted" data-i18n="t_sub"></p>
+    <div class="tabs" role="tablist">
+      <button class="tab on" type="button" data-tool="img2pdf" data-i18n="t_img2pdf"></button>
+      <button class="tab" type="button" data-tool="merge" data-i18n="t_merge"></button>
+      <button class="tab" type="button" data-tool="split" data-i18n="t_split"></button>
+      <button class="tab" type="button" data-tool="compress" data-i18n="t_compress"></button>
+    </div>
+
+    <div class="panel" data-panel="img2pdf">
+      <p class="muted" data-i18n="t_img2pdf_help"></p>
+      <button class="btn" type="button" data-pick="img2pdf" data-i18n="t_pickImages"></button>
+      <ul class="order" data-list="img2pdf"></ul>
+      <div class="optrow">
+        <label for="tImgQ" data-i18n="oQuality"></label>
+        <input id="tImgQ" type="range" min="50" max="95" value="85"><output id="tImgQOut">85</output>
+      </div>
+      <button class="btn primary" type="button" data-run="img2pdf" data-i18n="t_build"></button>
+      <div class="tres" data-res="img2pdf"></div>
+    </div>
+
+    <div class="panel" data-panel="merge" hidden>
+      <p class="muted" data-i18n="t_merge_help"></p>
+      <button class="btn" type="button" data-pick="merge" data-i18n="t_pickPdfs"></button>
+      <ul class="order" data-list="merge"></ul>
+      <button class="btn primary" type="button" data-run="merge" data-i18n="t_mergeRun"></button>
+      <div class="tres" data-res="merge"></div>
+    </div>
+
+    <div class="panel" data-panel="split" hidden>
+      <p class="muted" data-i18n="t_split_help"></p>
+      <button class="btn" type="button" data-pick="split" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="split"></ul>
+      <div class="optrow" id="splitRangeRow">
+        <label for="tRanges" data-i18n="t_ranges"></label>
+        <input id="tRanges" type="text" inputmode="numeric" placeholder="1-3,5,8">
+      </div>
+      <label class="check"><input type="checkbox" id="tPerPage"> <span data-i18n="t_perPage"></span></label>
+      <button class="btn primary" type="button" data-run="split" data-i18n="t_splitRun"></button>
+      <div class="tres" data-res="split"></div>
+    </div>
+
+    <div class="panel" data-panel="compress" hidden>
+      <p class="muted" data-i18n="t_compress_help"></p>
+      <button class="btn" type="button" data-pick="compress" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="compress"></ul>
+      <div class="optrow">
+        <label for="tPdfQ" data-i18n="t_quality"></label>
+        <input id="tPdfQ" type="range" min="30" max="90" value="70"><output id="tPdfQOut">70</output>
+      </div>
+      <button class="btn primary" type="button" data-run="compress" data-i18n="t_compressRun"></button>
+      <div class="tres" data-res="compress"></div>
+    </div>
+    <input id="toolFile" type="file" multiple hidden>
+  </section>
+
   <section class="card arnote" id="arNote">
     <h2 data-i18n="arTitle"></h2>
     <p data-i18n="arBody"></p>
@@ -86,5 +143,6 @@
 <script src="js/converters.js"></script>
 <script src="js/i18n.js"></script>
 <script src="js/app.js"></script>
+<script src="js/tools.js"></script>
 </body>
 </html>
