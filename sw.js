@@ -3,13 +3,15 @@
    - vendor libraries and icons: cache first (pinned versions), refreshed in the background.
    - Only same-origin GET requests without a query string are touched. User files never go through
      the network at all, so there is nothing of the user's to cache. */
-const VERSION = 'ff-2026-12-05-8';
+const VERSION = 'ff-2026-12-05-9';
 const CACHE = 'fileforge-' + VERSION;
 
 const SHELL = [
   './', './index.html', './style.css', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   './js/app.js', './js/i18n.js', './js/converters.js', './js/tools.js',
+  './fonts/tajawal-ar-400.woff2', './fonts/tajawal-ar-500.woff2', './fonts/tajawal-ar-700.woff2',
+  './fonts/tajawal-lt-400.woff2', './fonts/tajawal-lt-500.woff2', './fonts/tajawal-lt-700.woff2',
   './vendor/pdf.min.js', './vendor/pdf.worker.min.js', './vendor/pdf-lib.min.js',
   './vendor/fflate.min.js', './vendor/marked.min.js',
   './vendor/mammoth.browser.min.js', './vendor/xlsx.core.min.js'
