@@ -726,7 +726,8 @@
     out.push('<<');
     Object.keys(node).forEach(function (k) {
       if (node[k] === undefined) return;
-      out.push('/' + k + ' ');
+      // Names must be escaped: this file carries keys like "Text - LOGO (Right-Bottom)".
+      out.push('/' + k.replace(/[^\x21-\x7e]|[#\/()<>\[\]{}\s%]/g, function (c) { return '#' + ('0' + c.charCodeAt(0).toString(16)).slice(-2); }) + ' ');
       serialize(node[k], out);
       out.push('\n');
     });
