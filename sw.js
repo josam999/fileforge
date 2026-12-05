@@ -1,0 +1,84 @@
+/* FileForge service worker.
+   - HTML, our own JS and CSS: network first, so a new deploy reaches people as soon as they are online.
+   - vendor libraries and icons: cache first (pinned versions), refreshed in the background.
+   - Only same-origin GET requests without a query string are touched. User files never go through
+     the network at all, so there is nothing of the user's to cache. */
+const VERSION = 'ff-2026-12-05-1';
+const CACHE = 'fileforge-' + VERSION;
+
+const SHELL = [
+  './', './index.html', './style.css', './manifest.webmanifest',
+  './icon-192.png', './icon-512.png', './apple-touch-icon.png',
+  './js/app.js', './js/i18n.js', './js/converters.js', './js/tools.js',
+  './vendor/pdf.min.js', './vendor/pdf.worker.min.js', './vendor/pdf-lib.min.js',
+  './vendor/fflate.min.js', './vendor/marked.min.js',
+  './vendor/mammoth.browser.min.js', './vendor/xlsx.core.min.js'
+];
+
+const NETWORK_FIRST = /(\/|\/index\.html|\/style\.css|\/js\/.*\.js|\/sw\.js)$/;
+
+self.addEventListener('install', function (e) {
+  e.waitUntil(
+    caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); })
+  );
+});
+
+self.addEventListener('activate', function (e) {
+  e.waitUntil(
+    caches.keys()
+      .then(function (keys) {
+        return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+      })
+      .then(function () { return self.clients.claim(); })
+  );
+});
+
+self.addEventListener('message', function (e) {
+  if (e.data === 'skipWaiting') self.skipWaiting();
+});
+
+self.addEventListener('fetch', function (e) {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.search) return;
+
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req).then(function (res) {
+        const copy = res.clone();
+        caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
+        return res;
+      }).catch(function () { return caches.match('./index.html'); })
+    );
+    return;
+  }
+
+  const networkFirst = NETWORK_FIRST.test(url.pathname);
+  if (networkFirst) {
+    e.respondWith(
+      fetch(req).then(function (res) {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put(req, copy); });
+        }
+        return res;
+      }).catch(function () { return caches.match(req).then(function (hit) { return hit || Response.error(); }); })
+    );
+    return;
+  }
+
+  e.respondWith(
+    caches.match(req).then(function (hit) {
+      const net = fetch(req).then(function (res) {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put(req, copy); });
+        }
+        return res;
+      }).catch(function () { return hit || Response.error(); });
+      return hit || net;
+    })
+  );
+});
