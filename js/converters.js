@@ -2000,7 +2000,7 @@
   function loadPdfDoc(PDFLib, file) {
     return readBuf(file).then(function (ab) {
       return PDFLib.PDFDocument.load(ab, { ignoreEncryption: true });
-    }).catch(pdfLibFail);
+    }).catch(function (e) { throw pdfLibFail(e); });
   }
 
   function imageToCanvas(file, maxDim) {
@@ -2639,8 +2639,8 @@
 
   function unlockPdf(file, o) {
     o = o || {};
+    // An owner-password-only file has an empty user password, so an empty box is a real attempt.
     var pw = String(o.password || '');
-    if (!pw) return Promise.reject(codedError(MSG_NEEDPW, 'NEED_PW'));
     return Promise.all([loadCrypt(), readBuf(file)]).then(function (r) {
       return r[0].unlock(new Uint8Array(r[1]), pw).then(function (res) {
         if (!res.wasEncrypted) throw codedError(MSG_ALREADY_OPEN, 'NOT_LOCKED');
@@ -2698,10 +2698,30 @@
       c.toBlob(function (b) { b ? res({ blob: b, w: c.width, h: c.height }) : rej(new Error('PNG')); }, 'image/png');
     });
   }
+  var MSG_PW_OWNER = 'هذا الملف محمي بكلمة سر ولا يمكن فتحه بدونها. استخدم أداة «إزالة كلمة السر» واكتب الكلمة. / This file is password protected and cannot be opened without its password. Use the "Remove password" tool and type it.';
+  var wasDecrypted = false;
+
+  // Every pdf-lib based tool goes through here. An encrypted PDF cannot be edited directly:
+  // pdf-lib copies encrypted bytes as they are and the saved file comes out corrupt. Files that
+  // only carry an owner password (empty user password) are decrypted silently and the work goes on.
   function pdfPagesReady(PDFLib, file) {
     return readBuf(file).then(function (ab) {
-      return PDFLib.PDFDocument.load(ab, { ignoreEncryption: true });
-    }).catch(pdfLibFail);
+      var bytes = new Uint8Array(ab);
+      return PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true }).then(function (doc) {
+        if (!doc.isEncrypted) return doc;
+        return loadCrypt().then(function (C) { return C.unlock(bytes, ''); }).then(function (res) {
+          if (!res || !res.wasEncrypted) throw codedError(MSG_PW_OWNER, 'PDF_LOCKED');
+          wasDecrypted = true;
+          return PDFLib.PDFDocument.load(new Uint8Array(res.bytes), { ignoreEncryption: true });
+        }).catch(function (e) {
+          if (e && e.code === 'PDF_LOCKED') throw e;
+          throw codedError(MSG_PW_OWNER, 'PDF_LOCKED');
+        });
+      }).then(function (doc) {
+        if (!doc || doc.getPageCount() < 1) throw codedError(MSG_BADPDF, 'PDF_INVALID');
+        return doc;
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
   }
   function addPageNumbers(file, o) {
     o = o || {};
