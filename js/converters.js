@@ -2625,12 +2625,16 @@
     var pw = String(o.password || '');
     if (!pw) return Promise.reject(codedError(MSG_NEEDPW, 'NEED_PW'));
     return Promise.all([loadCrypt(), readBuf(file)]).then(function (r) {
-      return r[0].protect(new Uint8Array(r[1]), {
+      var bytes = new Uint8Array(r[1]);
+      // An already encrypted file is decrypted first, otherwise the new encryption wraps
+      // streams that are still encrypted with the old key and the result is unreadable.
+      var pre = r[0].isEncrypted(bytes) ? r[0].unlock(bytes, '').then(function (u) { return u.bytes; }).catch(function () { return bytes; }) : Promise.resolve(bytes);
+      return pre.then(function (bytes2) { return r[0].protect(new Uint8Array(bytes2), {
         userPassword: pw,
         ownerPassword: String(o.ownerPassword || pw),
         permissions: typeof o.permissions === 'number' ? o.permissions : -1065,
         aes256: o.level !== 'rc4'
-      });
+      }); });
     }).then(function (bytes) {
       var blob = blobOf(bytes, 'application/pdf');
       return { blob: blob, name: base(file.name) + '-locked.pdf', note: o.level === 'rc4' ? 'pdf-locked-rc4' : 'pdf-locked', level: o.level === 'rc4' ? 'rc4' : 'aes256', after: blob.size, before: file.size };
