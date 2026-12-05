@@ -153,3 +153,30 @@ FAIL book-scanned.pdf > docx هذا الملف PDF صور ممسوحة ضوئي�
 FAIL book-scanned.pdf > txt هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.
 OK   book-scanned.pdf > jpg -> book-scanned-jpg.zip 232466 application/zip 3 pages 330ms
 ```
+
+
+## PDF tools (images to PDF, merge, split, compress)
+
+Run through the real UI at 390 px wide in headless Chrome, with the output files checked by `pdfinfo`, `pdftotext` and `unzip` afterwards.
+
+| Test | Input | Result |
+|---|---|---|
+| Images to PDF | 3 images (PNG, Arabic PNG, skewed Arabic PNG), reordered in the list | 3-page PDF, page order followed the list, page size = image size at 96 dpi |
+| Merge | Arabic text PDF (2 pages) + scanned encrypted PDF (3 pages) | 5-page PDF, Arabic text on the copied pages still extractable, scanned pages redrawn as images |
+| Split by ranges | 2-page Arabic PDF, ranges `1-2` | 1 PDF, 2 pages, Arabic text intact |
+| Split per page | same file, one file per page | ZIP with `ar-table-1.pdf` and `ar-table-2.pdf` |
+| Split bad range | ranges `9` and `1,9` on a 2-page file | bilingual BAD_RANGE error naming the page count, no output file |
+| Split clamped range | ranges `1-9` on a 2-page file | 2 pages |
+| Compress, scanned | user's encrypted scan, 3 pages, 507250 B | 204742 B (52% smaller), page size kept at 612x1008 |
+| Compress, text | Arabic text PDF, 2 pages, 26624 B | 41984 B (58% bigger) - reported as bigger, not hidden |
+| Compress page size | A4 text PDF | 612x792 preserved (bug fixed: pages used to come out at 75%) |
+
+Bugs found and fixed while doing this:
+
+1. Compress set the page size to 75% of the original (459x594 instead of 612x792) because the PDF viewport was multiplied by 0.75 twice.
+2. The page-range error had `NUM` left in its English half instead of the page count, and page numbers past the end of the file were silently dropped.
+3. Merging or splitting an encrypted PDF produced blank pages: the PDF writer library copies encrypted streams without decrypting them. Encrypted files are now redrawn through the in-browser PDF renderer, with a note in the result row.
+4. All four tool panels were visible at once; a `display:flex` rule was overriding the `hidden` attribute.
+5. The merge path called `embedJpg` on the library namespace instead of the document, which failed every encrypted merge.
+
+Still open: real phone, Safari and Firefox untested; the 277-page book has not been run through these four tools; compress of a very large scan is slow and memory-heavy on a weak phone.
