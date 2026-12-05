@@ -675,6 +675,131 @@
     });
   }
 
+  /* ---------- PDF to Excel ---------- */
+  function normDigits(s) {
+    return s.replace(/[\u0660-\u0669]/g, function (c) { return String(c.charCodeAt(0) - 0x660); })
+      .replace(/[\u06F0-\u06F9]/g, function (c) { return String(c.charCodeAt(0) - 0x6F0); })
+      .replace(/\u066B/g, '.').replace(/\u066C/g, ',').replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+  }
+  // Returns {n, pct} for a plain number, else null. Leading zeros, long digit strings and unit text stay text.
+  function parseNum(raw) {
+    var s = normDigits(raw).trim();
+    if (!s) return null;
+    var pct = false, neg = false;
+    for (var k = 0; k < 2; k++) {
+      if (/%$/.test(s)) { pct = true; s = s.slice(0, -1).trim(); }
+      else if (/-$/.test(s)) { neg = true; s = s.slice(0, -1).trim(); }
+    }
+    if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1).trim(); }
+    if (/^-/.test(s)) { neg = true; s = s.slice(1).trim(); }
+    else if (/^\+/.test(s)) s = s.slice(1).trim();
+    if (!(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) || /^\d+(\.\d+)?$/.test(s))) return null;
+    var digits = s.replace(/[^\d]/g, '');
+    if (/^0\d/.test(s) || digits.length > 15) return null;
+    var n = parseFloat(s.replace(/,/g, ''));
+    if (!isFinite(n)) return null;
+    if (neg) n = -n;
+    if (pct) n = n / 100;
+    return { n: n, pct: pct, dec: (s.split('.')[1] || '').length, thousands: /,/.test(s) };
+  }
+  function parseDateParts(raw) {
+    var s = normDigits(raw).trim(), m;
+    if ((m = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s))) return { y: +m[1], a: +m[2], b: +m[3], iso: true };
+    if ((m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/.exec(s))) return { y: +m[3], a: +m[1], b: +m[2], iso: false };
+    return null;
+  }
+  function mkDate(y, mo, d) {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2100) return null;
+    var dt = new Date(y, mo - 1, d); // local midnight: the spreadsheet writer shifts by the time zone, so this stores exactly the date
+    return dt.getMonth() === mo - 1 && dt.getDate() === d ? dt : null;
+  }
+  // Turn text cells into numbers / dates where that is clearly right. Row 0 is the header and stays text.
+  function typeTable(rows) {
+    var nc = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+    var aoa = rows.map(function (r) { var o = []; for (var c = 0; c < nc; c++) o.push(r[c] === undefined ? '' : r[c]); return o; });
+    var out = aoa.map(function (r) { return r.map(function (v) { return { v: v, t: 's' }; }); });
+    var nNum = 0, nDate = 0;
+    for (var c = 0; c < nc; c++) {
+      // dates: decide the day/month order for the whole column
+      var dp = [], anyA = false, anyB = false;
+      for (var r = 1; r < aoa.length; r++) { var p = parseDateParts(aoa[r][c]); dp[r] = p; if (p && !p.iso) { if (p.a > 12) anyA = true; if (p.b > 12) anyB = true; } }
+      var order = anyA && !anyB ? 'dmy' : (anyB && !anyA ? 'mdy' : null);
+      for (r = 1; r < aoa.length; r++) {
+        var cell = out[r][c], txt = aoa[r][c];
+        if (!txt) continue;
+        var p2 = dp[r], d = null;
+        if (p2) d = p2.iso ? mkDate(p2.y, p2.a, p2.b) : (order === 'dmy' ? mkDate(p2.y, p2.b, p2.a) : order === 'mdy' ? mkDate(p2.y, p2.a, p2.b) : null);
+        if (d) { cell.v = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000); cell.t = 'n'; cell.z = 'yyyy-mm-dd'; nDate++; continue; } // serial day number with a date format, readable by every Excel version
+        if (p2) continue; // an ambiguous date stays as written
+        var num = parseNum(txt);
+        if (num) {
+          cell.v = num.n; cell.t = 'n'; nNum++;
+          cell.z = num.pct ? (num.dec ? '0.' + new Array(num.dec + 1).join('0') + '%' : '0%') : (num.thousands ? (num.dec ? '#,##0.' + new Array(num.dec + 1).join('0') : '#,##0') : (num.dec ? '0.' + new Array(num.dec + 1).join('0') : '0'));
+        }
+      }
+    }
+    return { cells: out, nc: nc, nNum: nNum, nDate: nDate };
+  }
+
+  var MSG_NOTABLE = 'لم يتم العثور على أي جدول في هذا الملف، لذلك لم يُنشأ ملف Excel. الجداول تُكتشف فقط عندما تكون الأعمدة واضحة ومتباعدة. / No table was found in this PDF, so no Excel file was created. Tables are only detected when the columns are clearly spaced.';
+
+  function pdfToExcel(file, o) {
+    return pdfParagraphs(file, o.onProgress, { columns: false }).then(function (r) {
+      checkExtractable(r);
+      return libs.xlsx().then(function () { return libs.zip(); }).then(function () {
+        var wb = XLSX.utils.book_new(), tables = [], noTable = [], sheets = [];
+        r.pages.forEach(function (pg, pi) {
+          var ts = pg.lines.filter(function (l) { return l.rows; });
+          if (!ts.length) { noTable.push(pi + 1); return; }
+          // reading order: top of the page first
+          ts.sort(function (a, b) { return b.y - a.y; });
+          ts.forEach(function (t, ti) {
+            var rows = t.rows.map(function (x) { return x.cells; });
+            var typed = typeTable(rows);
+            var ws = {}, maxLen = [];
+            typed.cells.forEach(function (row, ri) {
+              row.forEach(function (cell, ci) {
+                if (cell.v === '' ) return;
+                var ref = XLSX.utils.encode_cell({ r: ri, c: ci });
+                var o2 = { t: cell.t, v: cell.v };
+                if (cell.t === 'd') o2.t = 'd';
+                if (cell.z) o2.z = cell.z;
+                ws[ref] = o2;
+                var len = cell.t === 's' ? String(cell.v).length : 12;
+                maxLen[ci] = Math.max(maxLen[ci] || 0, len);
+              });
+            });
+            ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: typed.cells.length - 1, c: typed.nc - 1 } });
+            ws['!cols'] = maxLen.map(function (l) { return { wch: Math.min(60, Math.max(8, (l || 8) + 3)) }; });
+            var name = 'Page ' + (pi + 1) + ' - Table ' + (ti + 1);
+            XLSX.utils.book_append_sheet(wb, ws, name);
+            sheets.push({ name: name, rtl: !!t.rtl });
+            tables.push({ page: pi + 1, rows: typed.cells.length, cols: typed.nc, numbers: typed.nNum, dates: typed.nDate, rtl: !!t.rtl });
+          });
+        });
+        if (!tables.length) throw codedError(MSG_NOTABLE, 'NO_TABLE');
+        var buf = XLSX.write(wb, { bookType: 'xlsx', type: 'array', cellDates: true });
+        // right-to-left sheets: set the sheet view flag so column A sits on the right, as in the source
+        var files = fflate.unzipSync(new Uint8Array(buf)), changed = false;
+        sheets.forEach(function (s, i) {
+          if (!s.rtl) return;
+          var key = 'xl/worksheets/sheet' + (i + 1) + '.xml';
+          if (!files[key]) return;
+          var xml = fflate.strFromU8(files[key]);
+          if (/<sheetViews>/.test(xml)) xml = xml.replace(/<sheetView /, '<sheetView rightToLeft="1" ');
+          else if (/<dimension [^>]*\/>/.test(xml)) xml = xml.replace(/(<dimension [^>]*\/>)/, '$1<sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews>');
+          else xml = xml.replace(/(<worksheet[^>]*>)/, '$1<sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews>');
+          // sheetViews must come before sheetData and after sheetPr/dimension
+          files[key] = fflate.strToU8(xml); changed = true;
+        });
+        var out = changed ? fflate.zipSync(files) : new Uint8Array(buf);
+        var res = { blob: blobOf(out, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'), name: base(file.name) + '.xlsx', stats: { tables: tables, pagesWithoutTable: noTable, pages: r.n } };
+        if (noTable.length) res.noteText = 'لم يتم العثور على جدول في الصفحات: ' + noTable.join('، ') + '. / No table found on pages: ' + noTable.join(', ') + '.';
+        return res;
+      });
+    });
+  }
+
   function pdfToImages(fmt) {
     return function (file, o) {
       var scale = o.pdfScale || 2;
@@ -1664,6 +1789,7 @@
 
   add('pdf', 'txt', 'TXT', pdfToText);
   add('pdf', 'docx', 'Word', pdfToWord);
+  add('pdf', 'xlsx', 'Excel', pdfToExcel);
   add('pdf', 'ocr-txt', 'TXT (OCR)', ocrText);
   add('pdf', 'ocr-docx', 'Word (OCR)', ocrWord);
   add('pdf', 'png', 'PNG', pdfToImages('png'));
