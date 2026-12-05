@@ -9,7 +9,7 @@ Live: https://josam999.github.io/fileforge/
 
 | From | To |
 |---|---|
-| PDF | TXT, Word (.docx), PNG, JPG (one image per page, zipped), OCR to TXT or Word |
+| PDF | TXT, Word (.docx), Excel (.xlsx, tables only), PNG, JPG (one image per page, zipped), OCR to TXT or Word |
 | Word (.docx) | PDF, TXT, HTML |
 | Excel (.xlsx, .xls) | CSV, JSON (one CSV per sheet, zipped) |
 | PNG / JPG / WEBP / BMP / SVG | PNG, JPG, WEBP, BMP, SVG, with quality and size controls (same format = compress) |
@@ -37,6 +37,7 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 ## Known limits (stated plainly in the UI too)
 
 - Arabic PDF text: plain Arabic comes out in the right order with connected letters. Lines mixing Arabic with English, digits and punctuation can still be wrong. PDF to Word keeps structure, not looks: lines of a paragraph are joined, headings (by font size and bold) become Word headings, bullet and numbered lists become real lists, RTL paragraphs stay right-aligned and LTR ones left-aligned, and two-column pages are read column by column. Tables are rebuilt only when the columns are clearly spaced. Images, exact fonts, colors and page layout are not kept; heading and paragraph detection is a heuristic and can be wrong on unusual layouts. TXT output has no structure.
+- PDF to Excel: finds tables with clearly spaced columns (3+ rows), one sheet per table named `Page N - Table M`, header row kept as row 1, plain numbers stored as numbers (Arabic-Indic digits, thousands commas and percentages understood; values with leading zeros stay text), dates only when clearly dates (yyyy-mm-dd, or d/m/yyyy when the column shows which part is the day; ambiguous ones stay text). Arabic tables get a right-to-left sheet so the first column is on the right as in the PDF. Pages with no table are listed in the result and never produce an empty sheet; a PDF with no table at all is refused. Limits: merged cells are not merged (the text lands in the first cell), tables with tight columns or no spacing are missed, borderless layouts are guessed from spacing only, scanned PDFs need OCR first and are refused.
 - Scanned PDFs have no text layer. They are detected before conversion and refused with a clear message plus an OCR button, never turned into an empty document.
 - OCR (tesseract.js, Arabic + English): roughly 2-10 seconds per page on a phone, so a 277-page book takes a long time. It runs page by page with a progress bar, a cancel button and no memory growth (measured: 2-9 MB heap over 19 pages of a 277-page file). Arabic OCR is imperfect: body text is usable, but headings, names and Arabic-Indic numbers can come out wrong, so the text needs a human check. The engine (about 13 MB of WASM and language data) is downloaded only the first time someone uses OCR.
 - Word to PDF: pages are rendered as images, so the text in the PDF is not selectable. Arabic renders correctly because the browser draws it.
