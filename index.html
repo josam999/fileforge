@@ -72,6 +72,7 @@
       <button class="tab" type="button" data-tool="merge" data-i18n="t_merge"></button>
       <button class="tab" type="button" data-tool="split" data-i18n="t_split"></button>
       <button class="tab" type="button" data-tool="compress" data-i18n="t_compress"></button>
+      <button class="tab" type="button" data-tool="organize" data-i18n="t_organize"></button>
     </div>
 
     <div class="panel" data-panel="img2pdf">
@@ -117,6 +118,14 @@
       </div>
       <button class="btn primary" type="button" data-run="compress" data-i18n="t_compressRun"></button>
       <div class="tres" data-res="compress"></div>
+    </div>
+    <div class="panel" data-panel="organize" hidden>
+      <p class="muted" data-i18n="t_organize_help"></p>
+      <button class="btn" type="button" data-pick="organize" data-i18n="t_pickPdf"></button>
+      <div class="orgbar"><span id="orgCount"></span><span class="muted" data-i18n="t_dragHint"></span></div>
+      <div class="orggrid" id="orgGrid"></div>
+      <button class="btn primary" type="button" data-run="organize" data-i18n="t_orgRun"></button>
+      <div class="tres" data-res="organize"></div>
     </div>
     <input id="toolFile" type="file" multiple hidden>
   </section>
