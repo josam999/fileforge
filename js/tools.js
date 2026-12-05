@@ -535,12 +535,16 @@
   })();
 
   function typedSigPng(text) {
-    var styles = [{ w: 600, skew: 0 }, { w: 400, skew: -0.18 }, { w: 800, skew: 0 }];
+    // Only the weights the page actually ships (400/500/700): a missing weight makes
+    // fonts.load resolve against the fallback and the canvas comes out too narrow.
+    var styles = [{ w: 500, skew: 0 }, { w: 400, skew: -0.18 }, { w: 700, skew: 0 }];
     var st = styles[SG.style] || styles[0];
     var fs = 120, pad = 30;
     var font = st.w + ' ' + fs + 'px Tajawal, Tahoma, Arial, sans-serif';
     // Wait for the font, otherwise the measured width is the fallback's and the text gets clipped.
-    var ready = (document.fonts && document.fonts.load) ? document.fonts.load(font).catch(function () {}) : Promise.resolve();
+    var ready = (document.fonts && document.fonts.load)
+      ? Promise.all([document.fonts.load(font).catch(function () {}), document.fonts.ready.catch(function () {})])
+      : Promise.resolve();
     return ready.then(function () {
       var c = document.createElement('canvas'), x = c.getContext('2d');
       x.font = font;
