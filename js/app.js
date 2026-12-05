@@ -120,6 +120,11 @@
         r.appendChild(el('span', 'st ok', '✓ ' + T('done')));
         var rm = el('span', 'fmeta'); rm.appendChild(el('bdi', 'rn', it.result.name)); rm.appendChild(document.createTextNode(' · ')); rm.appendChild(el('bdi', 'sz', fmtSize(it.result.blob.size))); r.appendChild(rm);
         var a = el('a', 'btn small primary', T('download')); a.href = it.url; a.download = it.result.name; r.appendChild(a);
+        if (it.result.noteText) {
+          var nt = String(it.result.noteText).split(' / ');
+          var n1 = el('div', 'note', nt[0]); n1.setAttribute('dir', 'rtl'); r.appendChild(n1);
+          if (nt.length > 1) { var n2 = el('div', 'note', nt.slice(1).join(' / ')); n2.setAttribute('dir', 'ltr'); n2.setAttribute('lang', 'en'); r.appendChild(n2); }
+        }
         if (it.result.note) {
           var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : null;
           if (key) r.appendChild(el('span', 'note', T(key)));
