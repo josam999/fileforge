@@ -320,3 +320,135 @@ Every conversion and every PDF tool run against the live site (https://josam999.
 ### OCR on tables (not fixed, stated as a limit)
 
 Tesseract misses table cells. On the same page rendered at 200 dpi, the site's OCR and the tesseract command line both returned the heading and the caption and dropped or garbled the table rows (`Branch [tes [Growin [pate`). A tight crop of just the table did not help. Body text and headings, Arabic and English, come out usable. The README and the page note now say tables are the weak part.
+
+## PowerPoint to PDF (ff-2026-12-05-10)
+
+Four decks, converted in the browser and compared page by page with a LibreOffice PDF of the same file:
+
+| Deck | Pages | Page size | Result |
+|---|---|---|---|
+| ar.pptx | 4 | 959.976 x 540 pts (13.33 x 7.5 in) | RTL title band, RTL bullets, picture, red rectangle with Arabic text, RTL table. Slide size kept, table columns right to left |
+| en.pptx | 4 | 720 x 540 pts (10 x 7.5 in) | same layout, left to right, 4:3 size kept |
+| real-ar.pptx | 3 | 720 x 540 pts | title and subtitle placeholders that carry no position of their own land where the layout puts them, subtitle in the layout's grey, bullets from the master body style, bar chart redrawn from its cached numbers, speaker notes not printed |
+| real-en.pptx | 2 | 720 x 540 pts | same, English |
+
+Bugs found and fixed while building it:
+
+- Table cells came out empty: the cell text was read as `p:txBody`, but inside a table it is `a:txBody`.
+- Slide 2 of the template deck lost its whole body: a placeholder with no position of its own was skipped instead of taking the position from the slide layout and then the master.
+- The layout's text style was read from the wrong element (`a:lvl1pPr` sits inside `a:lstStyle`), so paragraph defaults were missed.
+- A theme tint on black stayed black, so the template's grey subtitle printed black. Tint now blends toward white the way PowerPoint does.
+- Charts were counted as skipped and never drawn. Bar, column, line, area and pie charts are now redrawn from the numbers cached in the chart part.
+
+Not carried over, and named in the page note: SmartArt and diagrams, embedded video and audio, animations and transitions, speaker notes, gradient and 3-D fills, shadows, unusual shape types. Slides are drawn as images, so their text is not selectable, and the fonts are the device's.
+
+## Password protect and remove (ff-2026-12-05-10)
+
+Both directions were run in the browser on real files, then checked from outside with qpdf and pdftotext:
+
+| Check | Result |
+|---|---|
+| Protect an Arabic PDF, open it without the password | qpdf: "invalid password"; pdftotext: "Incorrect password" |
+| Same file with the password | opens, Arabic text identical to the original |
+| Unlock an RC4 file (password known) | qpdf: "File is not encrypted"; Arabic text intact |
+| Unlock an AES-256 file (password known) | qpdf: "File is not encrypted"; English text intact |
+| Unlock with a wrong password | refused with `PDF_WRONGPW` and a bilingual message; no output written |
+
+Bugs found and fixed: the object parser looped forever on the first real file (a dictionary key that was not a name never advanced the read position); the trailer scan missed the encryption reference on files whose trailer is a cross-reference stream; and the AES paths (revision 4 AESV2, revision 6 hash 2.B) derived an empty file key, so both failed until the key derivation was corrected.
+
+No password guessing exists anywhere in the code: an unknown password cannot be opened, and the page says so.
+
+## AES-256 protection (ff-2026-12-05-11)
+
+Protection now writes AES-256 (V5 / R6) by default, with RC4-128 kept as an option for very old readers. Checked from outside the browser on the protected files:
+
+| Check | Result |
+|---|---|
+| qpdf on an AES-256 protected Arabic PDF | R = 6, P = -1065, stream/string/file encryption AESv3, no syntax errors |
+| Open it without a password | qpdf: "invalid password"; pdftotext: "Incorrect password" |
+| Open it with the user password | poppler renders the page (3,122 ink pixels at 60 dpi) and pdftotext returns the Arabic text unchanged |
+| Owner password, with the two passwords different | qpdf: "Supplied password is owner password"; poppler opens the file with either password |
+| Unlock that AES-256 file with the password in the app | qpdf: "File is not encrypted", Arabic text intact |
+| Unlock with a wrong password | refused with PDF_WRONGPW and the bilingual message; no output written |
+| Protect with no level chosen (default) | AES-256, as above |
+| RC4-128 chosen explicitly | real encryption, and the page shows the RC4 note instead of the AES one |
+
+Bug found and fixed by this test: the owner hash was computed over the first 32 bytes of `/U`, but the scheme hashes the whole 48-byte `/U`. The user password worked while the owner password was silently rejected by both qpdf and poppler; a qpdf-made reference file with different user and owner passwords showed the right input, and after the fix both passwords validate.
+
+## Page numbers and watermark (ff-2026-12-05-10)
+
+Checked by rendering the output at 150 and 300 dpi and looking at it:
+
+- Page 2 of a three-page file with start 5 and the "n / total" style reads `6 / 7`: the number counts from the chosen start and the total is the last number, not the page count.
+- `- 1 -` at bottom-left and `1 / 3` at top-left both render where asked, in the margin, clear of the text.
+- With Arabic-Indic digits and start 12, page 1 reads `١٢ / ١٤` and page 2 reads `١٣ / ١٤`: the glyphs are Arabic-Indic and they increment.
+- The watermark `مسودة داخلية - لا للتوزيع` is drawn diagonally across the middle of the page at 18% opacity, in the right letter order, light enough to read the table underneath, and a long string is scaled to fit inside the page.
+
+Bugs found and fixed: the "n / total" style used the page count as the total, and the watermark sat low and to the left because it was rotated twice (once in the canvas, once in the PDF). It is now pre-rotated in the canvas and drawn centred.
+
+## TIFF, ODT and RTF (ff-2026-12-05-10)
+
+TIFF files written by PIL in every compression a scanner or editor uses were decoded in the browser and compared with the same file opened by PIL:
+
+| File | Compression | Result |
+|---|---|---|
+| t-none.tif | none, 1-bit | correct |
+| t-lzw.tif | LZW | correct |
+| t-pack.tif | PackBits | correct |
+| t-defl.tif | Deflate | correct |
+| t-g3.tif | CCITT G3 | pixel-identical |
+| t-g4.tif | CCITT G4 (what scanners write) | pixel-identical |
+| t-multi.tif | G4, two pages | both pages pixel-identical |
+| t-rgb.tif | uncompressed RGB | mean difference 0.2 out of 255 |
+
+Bug found and fixed: the CCITT black/white polarity was inverted, so every scanned page came out as white text on a black page.
+
+ODT (LibreOffice, Arabic and English) gives the right text and a PDF; RTF does the same. Bugs found and fixed: the RTF font table and stylesheet were printed as text, and the fallback character after each `\uN` escape was kept, so Arabic came out as `ت?ق?ر?ي?ر?`. The ODT reader also had a broken first promise in its chain and the multi-page TIFF to images path had a leftover empty zip step; both were rewritten.
+
+OCR from an uploaded image was checked on a real Arabic scan (TXT and Word, 139 bytes of correct text: "تقرير المبيعات", "القاهرة", "الاسكندرية", the numbers, plus the English words). TIFF to OCR was added at the same time: the TIFF becomes pages, then runs the same OCR job, so a scanned TIFF gives text page by page with progress and cancel (2.2 s for one page, 2.6 s for two).
+
+## Stress pass (ff-2026-12-05-10)
+
+25 cases, all run in the browser: valid files in Arabic and English for every new format, an empty file, a one-byte .docx, junk bytes behind every extension, a PNG renamed to .pdf, a PDF cut in half, a PDF cut after 500 bytes, twelve images at once into one PDF, and the same Word file converted six times in a row.
+
+Result: 25 pass, 0 fail. Every malformed file is refused with its own bilingual message and no output is written.
+
+Bugs found and fixed by this pass: a junk .xlsx was read as a one-cell spreadsheet and produced a PDF (the workbook signature is now checked first: ZIP, OLE or XML, nothing else); a junk .rtf was converted into a PDF of its own bytes (the file must now start with `{\rtf`); a junk .pptx and a junk .odt surfaced the zip library's English error `invalid zip data` (both are now caught and answered in Arabic and English); and .txt had no PDF target at all.
+
+Six repeated conversions of the same Word file gave 53,852 bytes every time (202, 146, 204, 206, 234 and 237 ms), with no drift.
+
+## Performance (ff-2026-12-05-10)
+
+Measured in the browser with the CPU throttled 6x and the network at 400 kbps with 400 ms latency:
+
+| Case | Time | Output |
+|---|---|---|
+| First load (14 requests, 309 KB) | 9,717 ms | - |
+| Word to PDF (Arabic) | 1,004 ms | 53 KB |
+| Excel to PDF (Arabic) | 1,040 ms | 895 KB |
+| PowerPoint to PDF (3 slides) | 486 ms | 101 KB |
+| TIFF G4 to PDF | 581 ms | 369 KB |
+| PNG to JPG | 66 ms | 26 KB |
+| ODT to TXT | 41 ms | - |
+| RTF to TXT | 37 ms | - |
+| PNG OCR to TXT | 2,028 ms | - |
+
+The first load is dominated by the 400 ms latency across 14 requests. The heavy libraries are loaded lazily, so the PDF renderer, the spreadsheet reader and the OCR engine are only fetched when a conversion needs them.
+
+## Scale stress pass (ff-2026-12-05-11)
+
+418 conversions, run in the browser against the real build:
+
+| Block | Runs | Result |
+|---|---|---|
+| Full matrix: 40 real files (Arabic and English) across 185 input-to-target combinations, three repeats of each | 310 | 291 ok, 19 correct refusals, 0 unexpected failures |
+| The same 20 files converted in three rounds back to back | 60 | 0 failures, byte-identical output in all three rounds |
+| 12 images into one PDF, three batches | 3 | 249,205 bytes and 12 pages every time (80, 93, 107 ms) |
+| 20 files converted at once, in parallel | 20 | 0 failures, 1,350 ms for the whole batch |
+| Malformed-input cases (empty, one byte, junk, wrong extension, truncated) | 25 | 25 pass |
+
+The 19 refusals are the correct answers, not failures: 18 are scanned PDFs asked for OCR instead of a fake text extraction (`IMAGE_PDF`), and one is an HTML file with no table refusing to become a CSV ("No <table> found in the HTML file").
+
+Timing across the matrix: minimum 1 ms, median 176 ms, maximum 56.5 s. Per target, the medians were PNG 190 ms, JPG 209 ms, PDF 203 ms, Word 287 ms, Excel 277 ms, HTML 166 ms, Markdown 130 ms, text 23 ms, CSV 2 ms, and OCR 2.5 s. The slowest cases were OCR of dense scans (scan-en.pdf 56.5 s, scan-ar.pdf 25.9 s) while a second browser instance was running the batch tests at the same time; the same files ran in 2 to 3 s on their own.
+
+Bug found by this pass: OCR could hang forever with no error and no output. A TIFF-to-text run stalled in the middle of the matrix and never settled, so the queue behind it stopped. Fixed with a watchdog around the OCR engine: worker start-up gets 90 seconds and each page 120 seconds, then the job fails with a bilingual message ("The OCR engine stopped responding. Try again, or use a smaller or clearer file.") and the worker is terminated so the next run starts clean. Re-ran the OCR cases afterwards: they complete.
