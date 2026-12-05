@@ -27,6 +27,11 @@ No video and no audio.
 - Raster to SVG embeds the bitmap in an SVG. It does not trace vectors.
 - Large files can be slow on a weak phone. Everything loads lazily, so only the library for the chosen conversion is downloaded.
 
+
+## Bad files and errors
+
+Damaged or wrongly named files are refused with a plain Arabic and English message instead of a raw library error: invalid PDF, invalid Word document, invalid Excel workbook, password-protected PDF, empty (0-byte) file, empty text. Scanned PDFs offer OCR instead of producing an empty document. A low-confidence OCR result is flagged in the result row so it is not taken as correct text.
+
 ## Run locally
 
 ```
