@@ -1434,7 +1434,12 @@
   /* ---------- Excel ---------- */
   function readWorkbook(file) {
     return libs.xlsx().then(function () { return readBuf(file); }).then(function (ab) {
-      return XLSX.read(new Uint8Array(ab), { type: 'array', cellDates: true });
+      var b = new Uint8Array(ab);
+      var zip = b[0] === 0x50 && b[1] === 0x4b;
+      var ole = b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
+      var xml = b[0] === 0x3c;
+      if (!zip && !ole && !xml) throw codedError(MSG_BADXLS, 'XLSX_INVALID');
+      return XLSX.read(b, { type: 'array', cellDates: true });
     }).catch(function (e) {
       if (e && e.code) throw e;
       throw codedError(MSG_BADXLS, 'XLSX_INVALID');
@@ -2006,6 +2011,358 @@
     });
   }
 
+  /* ---------- ODT and RTF: read them into HTML, then reuse the Word paths ---------- */
+  var MSG_BADODT = 'ملف ODT غير مقروء. افتحه في LibreOffice واحفظه من جديد. / This ODT cannot be read. Open it in LibreOffice and save it again.';
+  var MSG_BADRTF = 'ملف RTF غير مقروء. افتحه في Word أو LibreOffice واحفظه من جديد. / This RTF cannot be read. Open it in Word or LibreOffice and save it again.';
+
+  function odtStyles(xml) {
+    var map = {};
+    var d = new DOMParser().parseFromString(xml, 'application/xml');
+    var styles = d.getElementsByTagName('style:style');
+    for (var i = 0; i < styles.length; i++) {
+      var name = styles[i].getAttribute('style:name');
+      var tp = styles[i].getElementsByTagName('style:text-properties')[0];
+      if (!name || !tp) continue;
+      var bold = /bold|6\d\d|7\d\d|8\d\d|9\d\d/.test(tp.getAttribute('fo:font-weight') || '') || tp.getAttribute('style:text-position') === 'super';
+      var ital = /italic|oblique/.test(tp.getAttribute('fo:font-style') || '');
+      if (bold || ital) map[name] = { b: bold, i: ital };
+    }
+    return map;
+  }
+
+  function odtNodeToHtml(node, styles, out) {
+    var kids = node.childNodes;
+    for (var i = 0; i < kids.length; i++) {
+      var n = kids[i];
+      if (n.nodeType === 3) { out.push(esc(n.nodeValue)); continue; }
+      if (n.nodeType !== 1) continue;
+      var tag = n.tagName;
+      if (tag === 'text:h') {
+        var lvl = Math.min(6, Math.max(1, +(n.getAttribute('text:outline-level') || 1)));
+        out.push('<h' + lvl + '>'); odtNodeToHtml(n, styles, out); out.push('</h' + lvl + '>');
+      } else if (tag === 'text:p') {
+        out.push('<p>'); odtNodeToHtml(n, styles, out); out.push('</p>');
+      } else if (tag === 'text:span') {
+        var st = styles[n.getAttribute('text:style-name')] || {};
+        if (st.b) out.push('<strong>');
+        if (st.i) out.push('<em>');
+        odtNodeToHtml(n, styles, out);
+        if (st.i) out.push('</em>');
+        if (st.b) out.push('</strong>');
+      } else if (tag === 'text:s') {
+        var c = +(n.getAttribute('text:c') || 1);
+        out.push(new Array(c + 1).join('&nbsp;'));
+      } else if (tag === 'text:tab') out.push('&nbsp;&nbsp;&nbsp;&nbsp;');
+      else if (tag === 'text:line-break') out.push('<br>');
+      else if (tag === 'text:a') {
+        out.push('<a href="' + esc(n.getAttribute('xlink:href') || '#') + '">');
+        odtNodeToHtml(n, styles, out);
+        out.push('</a>');
+      } else if (tag === 'text:list') {
+        out.push('<ul>');
+        var items = n.getElementsByTagName('text:list-item');
+        for (var j = 0; j < items.length; j++) { out.push('<li>'); odtNodeToHtml(items[j], styles, out); out.push('</li>'); }
+        out.push('</ul>');
+      } else if (tag === 'table:table') {
+        out.push('<table>');
+        var rows = n.getElementsByTagName('table:table-row');
+        for (var r = 0; r < rows.length; r++) {
+          out.push('<tr>');
+          var cells = rows[r].getElementsByTagName('table:table-cell');
+          for (var c2 = 0; c2 < cells.length; c2++) {
+            var span = +(cells[c2].getAttribute('table:number-columns-spanned') || 1);
+            out.push('<td' + (span > 1 ? ' colspan="' + span + '"' : '') + '>');
+            odtNodeToHtml(cells[c2], styles, out);
+            out.push('</td>');
+          }
+          out.push('</tr>');
+        }
+        out.push('</table>');
+      } else if (tag === 'text:note') {
+        out.push('<sup>[^]</sup>');
+      } else {
+        odtNodeToHtml(n, styles, out);
+      }
+    }
+  }
+
+  function odtToHtml(file) {
+    return Promise.all([libs.zip(), readBuf(file)]).then(function (r) {
+      var zip;
+      try { zip = fflate.unzipSync(new Uint8Array(r[1])); }
+      catch (e) { throw codedError(MSG_BADODT, 'ODT_INVALID'); }
+      var dec = new TextDecoder('utf-8');
+      var content = zip['content.xml'] ? dec.decode(zip['content.xml']) : null;
+      if (!content) throw codedError(MSG_BADODT, 'ODT_INVALID');
+      var stylesXml = zip['styles.xml'] ? dec.decode(zip['styles.xml']) : '';
+      var styles = odtStyles(content + stylesXml);
+      var d = new DOMParser().parseFromString(content, 'application/xml');
+      var body = d.getElementsByTagName('office:text')[0] || d.getElementsByTagName('office:body')[0];
+      if (!body) throw codedError(MSG_BADODT, 'ODT_INVALID');
+      var out = [];
+      odtNodeToHtml(body, styles, out);
+      var html = out.join('');
+      if (!html.replace(/<[^>]+>/g, '').trim()) throw codedError(MSG_BADODT, 'ODT_EMPTY');
+      return html;
+    });
+  }
+
+  var CP1256 = (function () {
+    try { return new TextDecoder('windows-1256'); } catch (e) { return null; }
+  })();
+
+  function rtfToHtml(buf) {
+    var bytes = new Uint8Array(buf);
+    var head = '';
+    for (var q = 0; q < Math.min(bytes.length, 64); q++) head += String.fromCharCode(bytes[q]);
+    if (head.indexOf('{\\rtf') !== 0) throw codedError(MSG_BADRTF, 'RTF_INVALID');
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    var out = [], bold = 0, ital = 0, under = 0, stack = [], inFontTbl = false, skipDepth = 0, ucskip = 1;
+    var pending = [], par = [], cellOpen = false;
+    var i2 = 0;
+    function flushPar(tag) {
+      var text = pending.join('');
+      pending = [];
+      if (!text.trim() && tag !== 'p') return;
+      var open = (bold > 0 ? '<strong>' : '') + (ital > 0 ? '<em>' : '') + (under > 0 ? '<u>' : '');
+      var close = (under > 0 ? '</u>' : '') + (ital > 0 ? '</em>' : '') + (bold > 0 ? '</strong>' : '');
+      out.push('<' + tag + '>' + open + text + close + '</' + tag + '>');
+    }
+    while (i2 < s.length) {
+      var ch = s[i2];
+      if (ch === '{') {
+        // groups that only carry metadata are dropped whole
+        var ahead = s.substr(i2 + 1, 24);
+        var skipWord = /^\\(\*|[a-zA-Z]+)/.exec(ahead);
+        var SKIP = { fonttbl: 1, colortbl: 1, stylesheet: 1, info: 1, pict: 1, object: 1, header: 1, footer: 1, listtable: 1, listoverridetable: 1, revtbl: 1, generator: 1, themedata: 1, datastore: 1, xmlnstbl: 1, '*': 1, filetbl: 1, rsidtbl: 1 };
+        if (skipWord && SKIP[skipWord[1]]) {
+          var depth = 0, j2 = i2;
+          while (j2 < s.length) {
+            var cj = s[j2];
+            if (cj === '\\') { j2 += 2; continue; }
+            if (cj === '{') depth++;
+            else if (cj === '}') { depth--; if (!depth) { j2++; break; } }
+            j2++;
+          }
+          i2 = j2;
+          continue;
+        }
+        stack.push({ b: bold, i: ital, u: under, f: inFontTbl });
+        i2++;
+        continue;
+      }
+      if (ch === '}') {
+        var st = stack.pop();
+        if (st) { bold = st.b; ital = st.i; under = st.u; inFontTbl = st.f; }
+        i2++; continue;
+      }
+      if (ch === '\\') {
+        var nx = s[i2 + 1];
+        if (nx === '\\' || nx === '{' || nx === '}') { pending.push(nx); i2 += 2; continue; }
+        if (nx === "'") {
+          var hex = s.substr(i2 + 2, 2);
+          i2 += 4;
+          if (inFontTbl) continue;
+          var code = parseInt(hex, 16);
+          var decoded = CP1256 ? CP1256.decode(new Uint8Array([code])) : String.fromCharCode(code);
+          pending.push(decoded);
+          continue;
+        }
+        if (nx === '*') { i2 += 2; continue; }
+        var m = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(s.substr(i2, 40));
+        if (m) {
+          var word = m[1], arg = m[2] != null ? parseInt(m[2], 10) : null;
+          i2 += m[0].length;
+          if (word === 'fonttbl') { inFontTbl = true; continue; }
+          if (word === 'uc') { ucskip = arg == null ? 1 : arg; continue; }
+          if (word === 'par' || word === 'pard') { flushPar('p'); continue; }
+          if (word === 'line') { pending.push('<br>'); continue; }
+          if (word === 'tab') { pending.push('&nbsp;&nbsp;&nbsp;&nbsp;'); continue; }
+          if (word === 'b') { bold += (arg === 0 ? -1 : 1); continue; }
+          if (word === 'i') { ital += (arg === 0 ? -1 : 1); continue; }
+          if (word === 'ul') { under += (arg === 0 ? -1 : 1); continue; }
+          if (word === 'ulnone') { under = 0; continue; }
+          if (word === 'u') {
+            var cp = arg < 0 ? arg + 65536 : arg;
+            pending.push(String.fromCharCode(cp));
+            for (var sk = 0; sk < (ucskip || 1); sk++) {
+              if (s[i2] === '\\' && s[i2 + 1] === "'") { i2 += 4; continue; }
+              if (s[i2] && s[i2] !== '\\' && s[i2] !== '{' && s[i2] !== '}') i2 += 1;
+            }
+            continue;
+          }
+          if (word === 'cell' || word === 'row') { flushPar('p'); continue; }
+          if (word === 'trowd' || word === 'cellx' || word === 'fs' || word === 'f' || word === 'cf' || word === 'highlight' ||
+            word === 'qc' || word === 'ql' || word === 'qr' || word === 'li' || word === 'ri' || word === 'sa' || word === 'sb') continue;
+          continue;
+        }
+        i2 += 2;
+        continue;
+      }
+      if (ch === '\r' || ch === '\n') { i2++; continue; }
+      if (!inFontTbl) pending.push(esc(ch));
+      i2++;
+    }
+    flushPar('p');
+    var html = out.join('');
+    if (!html.replace(/<[^>]+>/g, '').trim()) throw codedError(MSG_BADRTF, 'RTF_EMPTY');
+    return html;
+  }
+
+  function htmlToText(html) {
+    var d = document.createElement('div');
+    d.innerHTML = html;
+    var blocks = [];
+    function walk(node) {
+      var kids = node.childNodes;
+      for (var i = 0; i < kids.length; i++) {
+        var n = kids[i];
+        if (n.nodeType === 3) { blocks.push(n.nodeValue); continue; }
+        if (n.nodeType !== 1) continue;
+        var t = n.tagName;
+        if (/^(P|H[1-6]|LI|TR|DIV)$/.test(t)) {
+          blocks.push('\n');
+          walk(n);
+          blocks.push('\n');
+        } else if (t === 'BR') blocks.push('\n');
+        else if (t === 'TD' || t === 'TH') { walk(n); blocks.push('\t'); }
+        else walk(n);
+      }
+    }
+    walk(d);
+    return blocks.join('').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+  }
+
+  function fileFromHtml(html, name) {
+    return new File([html], name.replace(/\.[^.]+$/, '') + '.html', { type: 'text/html' });
+  }
+
+  function odtToPdf(file, o) {
+    return odtToHtml(file).then(function (html) { return htmlToPdf(fileFromHtml(html, file.name), o); });
+  }
+  function odtToText(file) {
+    return odtToHtml(file).then(function (html) {
+      return { blob: textBlob(htmlToText(html)), name: base(file.name) + '.txt' };
+    });
+  }
+  function rtfToPdf(file, o) {
+    return readBuf(file).then(function (ab) {
+      return htmlToPdf(fileFromHtml(rtfToHtml(ab), file.name), o);
+    });
+  }
+  function rtfToText(file) {
+    return readBuf(file).then(function (ab) {
+      return { blob: textBlob(htmlToText(rtfToHtml(ab))), name: base(file.name) + '.txt' };
+    });
+  }
+
+  /* ---------- TIFF: decode with the browser's own PDF renderer ---------- */
+  var MSG_BADTIFF = 'ملف TIFF غير مقروء. جرّب حفظه كـ PNG أو JPG من برنامج المسح. / This TIFF cannot be read. Try saving it as PNG or JPG from the scanning app.';
+  var MSG_TIFFFAX = 'هذا الملف TIFF مقسّم إلى شرائط بضغط فاكس، وهو نادر ولا يدعمه المتصفح. أعِد حفظه من برنامج المسح كـ PDF أو PNG. / This TIFF stores its data in fax-compressed strips, which is rare and unsupported here. Re-save it as PDF or PNG from the scanning app.';
+
+  function tiffCanvases(file, maxDim, onProgress) {
+    return Promise.all([libs.pdf(), loadScript('js/tiff.js')]).then(function () {
+      return readBuf(file);
+    }).then(function (ab) {
+      var bytes = new Uint8Array(ab);
+      return global.FFTIFF.decode(bytes, function (pdfBytes) {
+        return pdfjsLib.getDocument({ data: pdfBytes }).promise.then(function (doc) {
+          var canvases = [], chain = Promise.resolve();
+          for (var p = 1; p <= doc.numPages; p++) (function (p) {
+            chain = chain.then(function () { return doc.getPage(p); }).then(function (page) {
+              var vp = page.getViewport({ scale: 1 });
+              var lim = maxDim || 2400;
+              var scale = Math.min(3, lim / Math.max(vp.width, vp.height));
+              vp = page.getViewport({ scale: scale });
+              var c = document.createElement('canvas');
+              c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+              var ctx = c.getContext('2d');
+              ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+              return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                canvases.push(c);
+                if (onProgress) onProgress(p / doc.numPages);
+              });
+            });
+          })(p);
+          return chain.then(function () { return canvases; });
+        });
+      });
+    }).catch(function (e) {
+      var m = String((e && e.message) || '');
+      if (/MULTISTRIP_FAX/.test(m)) throw codedError(MSG_TIFFFAX, 'TIFF_FAX_STRIPS');
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADTIFF, 'TIFF_INVALID');
+    });
+  }
+
+  function tiffToImages(fmt) {
+    return function (file, o) {
+      o = o || {};
+      var mime = fmt === 'jpg' ? 'image/jpeg' : 'image/png';
+      return tiffCanvases(file, o.maxDim || 2400, o.onProgress).then(function (canvases) {
+        var chain = Promise.resolve(), out = [];
+        canvases.forEach(function (c, i) {
+          chain = chain.then(function () {
+            return canvasBlob(c, mime, 0.92).then(function (b) {
+              var name = canvases.length === 1 ? base(file.name) + '.' + fmt : base(file.name) + '-' + (i + 1) + '.' + fmt;
+              out.push({ name: name, data: b });
+              c.width = 0; c.height = 0;
+            });
+          });
+        });
+        return chain.then(function () {
+          if (out.length === 1) return { blob: out[0].data, name: out[0].name, pages: 1 };
+          return Promise.all(out.map(function (f) {
+            return f.data.arrayBuffer().then(function (ab) { return { name: f.name, data: new Uint8Array(ab) }; });
+          })).then(function (list) {
+            return zipFiles(list).then(function (blob) {
+              return { blob: blob, name: base(file.name) + '-' + fmt + '.zip', pages: out.length };
+            });
+          });
+        });
+      });
+    };
+  }
+
+  // A scanned TIFF cannot be drawn by the browser, so it becomes a PDF first and then goes through
+  // the same OCR job as a scanned PDF (progress, cancel and the empty-result message included).
+  function tiffOcr(kind) {
+    return function (file, o) {
+      return tiffToPdf(file, { quality: 92 }).then(function (r) {
+        var f = new File([r.blob], base(file.name) + '.pdf', { type: 'application/pdf' });
+        return (kind === 'docx' ? ocrWord : ocrText)(f, o);
+      }).then(function (r) {
+        r.name = base(file.name) + (kind === 'docx' ? '.ocr.docx' : '.ocr.txt');
+        return r;
+      });
+    };
+  }
+
+  function tiffToPdf(file, o) {
+    o = o || {};
+    var q = (o.quality || 85) / 100;
+    return tiffCanvases(file, o.maxDim || 2400, o.onProgress).then(function (canvases) {
+      var pages = [], chain = Promise.resolve();
+      canvases.forEach(function (c) {
+        chain = chain.then(function () {
+          return canvasBlob(c, 'image/jpeg', q).then(function (b) {
+            return b.arrayBuffer().then(function (ab) {
+              var long = Math.max(c.width, c.height);
+              var k = 842 / long;
+              pages.push({ data: new Uint8Array(ab), w: c.width, h: c.height, pw: c.width * k, ph: c.height * k });
+              c.width = 0; c.height = 0;
+            });
+          });
+        });
+      });
+      return chain.then(function () {
+        var blob = buildPdfFromJpegs(pages);
+        return { blob: blob, name: base(file.name) + '.pdf', pages: pages.length, note: 'pdf-raster' };
+      });
+    });
+  }
+
   function imagesToPdf(files, o) {
     o = o || {};
     var q = (o.quality || 85) / 100, pages = [], chain = Promise.resolve();
@@ -2242,6 +2599,170 @@
 
   function loadPdf(file) { return openPdf(file); }
 
+  /* ---------- password protect and unlock ---------- */
+  function loadCrypt() {
+    return loadScript('js/pdfcrypt.js').then(function () { return global.PDFCrypt; });
+  }
+  var MSG_WRONGPW = 'كلمة السر غير صحيحة. لا يمكن فتح الملف بدون الكلمة الصحيحة، وهذا التطبيق لا يحاول تخمينها. / Wrong password. The file cannot be opened without the right one, and this app does not try to guess it.';
+  var MSG_ALREADY_OPEN = 'هذا الملف غير محمي بكلمة سر أصلًا. / This file is not password protected.';
+  var MSG_NEEDPW = 'اكتب كلمة سر أولًا. / Type a password first.';
+
+  function protectPdf(file, o) {
+    o = o || {};
+    var pw = String(o.password || '');
+    if (!pw) return Promise.reject(codedError(MSG_NEEDPW, 'NEED_PW'));
+    return Promise.all([loadCrypt(), readBuf(file)]).then(function (r) {
+      return r[0].protect(new Uint8Array(r[1]), {
+        userPassword: pw,
+        ownerPassword: String(o.ownerPassword || pw),
+        permissions: typeof o.permissions === 'number' ? o.permissions : -1065
+      });
+    }).then(function (bytes) {
+      var blob = blobOf(bytes, 'application/pdf');
+      return { blob: blob, name: base(file.name) + '-locked.pdf', note: 'pdf-locked', after: blob.size, before: file.size };
+    });
+  }
+
+  function unlockPdf(file, o) {
+    o = o || {};
+    var pw = String(o.password || '');
+    if (!pw) return Promise.reject(codedError(MSG_NEEDPW, 'NEED_PW'));
+    return Promise.all([loadCrypt(), readBuf(file)]).then(function (r) {
+      return r[0].unlock(new Uint8Array(r[1]), pw).then(function (res) {
+        if (!res.wasEncrypted) throw codedError(MSG_ALREADY_OPEN, 'NOT_LOCKED');
+        return res;
+      });
+    }).catch(function (e) {
+      if (e && e.code === 'WRONGPW') throw codedError(MSG_WRONGPW, 'PDF_WRONGPW');
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADPDF, 'PDF_INVALID');
+    }).then(function (res) {
+      var blob = blobOf(res.bytes, 'application/pdf');
+      return { blob: blob, name: base(file.name) + '-unlocked.pdf', note: 'pdf-unlocked', after: blob.size, before: file.size, rev: res.revision };
+    });
+  }
+
+  /* ---------- page numbers and watermark (canvas stamps) ---------- */
+  function fontReady() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return document.fonts.load('700 40px Tajawal').catch(function () {}).then(function () {
+      return document.fonts.load('40px Tajawal').catch(function () {});
+    });
+  }
+  function arDigits(str) {
+    return String(str).replace(/[0-9]/g, function (d) { return '\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'[+d]; });
+  }
+  function textPng(text, opt) {
+    opt = opt || {};
+    var fs = opt.size || 40, pad = opt.pad == null ? 12 : opt.pad;
+    var c = document.createElement('canvas');
+    var ctx = c.getContext('2d');
+    var font = (opt.weight ? opt.weight + ' ' : '') + fs + 'px ' + (opt.family || 'Tajawal, Tahoma, Arial, sans-serif');
+    ctx.font = font;
+    var w = Math.ceil(ctx.measureText(text).width) + pad * 2;
+    var h = Math.ceil(fs * 1.45) + pad * 2;
+    c.width = Math.max(2, w); c.height = Math.max(2, h);
+    ctx = c.getContext('2d');
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = opt.color || '#000';
+    if (opt.direction) ctx.direction = opt.direction;
+    ctx.fillText(text, c.width / 2, c.height / 2);
+    if (opt.rotateDeg) {
+      var th2 = opt.rotateDeg * Math.PI / 180;
+      var side = Math.ceil(Math.sqrt(c.width * c.width + c.height * c.height)) + 2;
+      var rot = document.createElement('canvas');
+      rot.width = side; rot.height = side;
+      var rctx = rot.getContext('2d');
+      rctx.translate(side / 2, side / 2);
+      rctx.rotate(th2);
+      rctx.drawImage(c, -c.width / 2, -c.height / 2);
+      c = rot;
+    }
+    return new Promise(function (res, rej) {
+      c.toBlob(function (b) { b ? res({ blob: b, w: c.width, h: c.height }) : rej(new Error('PNG')); }, 'image/png');
+    });
+  }
+  function pdfPagesReady(PDFLib, file) {
+    return readBuf(file).then(function (ab) {
+      return PDFLib.PDFDocument.load(ab, { ignoreEncryption: true });
+    }).catch(pdfLibFail);
+  }
+  function addPageNumbers(file, o) {
+    o = o || {};
+    var pos = o.position || 'bottom-center';
+    var start = (o.start === '' || o.start == null) ? 1 : Math.max(0, +o.start || 0);
+    var style = o.style || 'n';           // n, n-of-total, dash
+    var arabic = !!o.arabicDigits;
+    return Promise.all([loadPdfLib(), fontReady()]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        var pages = doc.getPages();
+        var total = start + pages.length - 1;
+        var chain = Promise.resolve();
+        pages.forEach(function (page, idx) {
+          chain = chain.then(function () {
+            var n = start + idx;
+            var label = style === 'n-of-total' ? n + ' / ' + total : style === 'dash' ? '- ' + n + ' -' : String(n);
+            if (arabic) label = arDigits(label);
+            return textPng(label, { size: 78, color: '#333333', pad: 24 }).then(function (img) {
+              return readBlob(img.blob).then(function (buf) { return doc.embedPng(new Uint8Array(buf)); }).then(function (png) {
+                var pw = page.getWidth(), ph = page.getHeight();
+                var margin = 16;
+                var w = png.width / 3, h = png.height / 3;
+                var x = pos.indexOf('left') >= 0 ? margin : pos.indexOf('right') >= 0 ? pw - w - margin : (pw - w) / 2;
+                var y = pos.indexOf('top') === 0 ? ph - h - margin + 4 : margin - 4;
+                page.drawImage(png, { x: x, y: y, width: w, height: h, opacity: 1 });
+              });
+            });
+          });
+        });
+        return chain.then(function () {
+          return doc.save().then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-numbered.pdf', note: 'pdf-numbers', pages: pages.length, after: blob.size, before: file.size };
+          });
+        });
+      });
+    });
+  }
+  function addWatermark(file, o) {
+    o = o || {};
+    var text = String(o.text || '').trim();
+    if (!text) return Promise.reject(codedError(MSG_NEEDPW, 'NEED_TEXT'));
+    var opacity = Math.max(0.05, Math.min(0.6, o.opacity == null ? 0.18 : +o.opacity));
+    var size = Math.max(12, Math.min(120, o.size || 48));
+    return Promise.all([loadPdfLib(), fontReady()]).then(function (r) {
+      var PDFLib = r[0];
+      return textPng(text, { size: size * 2, color: '#000000', pad: 20, weight: '700', rotateDeg: -45 }).then(function (img) {
+        return pdfPagesReady(PDFLib, file).then(function (doc) {
+          return readBlob(img.blob).then(function (buf) {
+            return doc.embedPng(new Uint8Array(buf)).then(function (png) {
+              doc.getPages().forEach(function (page) {
+                var pw = page.getWidth(), ph = page.getHeight();
+                var diag = Math.sqrt(pw * pw + ph * ph);
+                var scale = Math.min(0.5, (diag * 0.72) / png.width);
+                var w = png.width * scale, h = png.height * scale;
+                page.drawImage(png, {
+                  x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h, opacity: opacity
+                });
+              });
+              return doc.save().then(function (bytes) {
+                var blob = blobOf(bytes, 'application/pdf');
+                return { blob: blob, name: base(file.name) + '-watermark.pdf', note: 'pdf-watermark', pages: doc.getPageCount(), after: blob.size, before: file.size };
+              });
+            });
+          });
+        });
+      });
+    });
+  }
+  function readBlob(b) {
+    return new Response(b).arrayBuffer().then(function (ab) { return new Uint8Array(ab); });
+  }
+
+
   function compressPdf(file, o) {
     o = o || {};
     return rasterPages(file, { quality: o.quality || 70, maxDim: o.maxDim || 1600, onProgress: o.onProgress }).then(function (pages) {
@@ -2259,6 +2780,17 @@
   add('pdf', 'ocr-docx', 'Word (OCR)', ocrWord);
   add('pdf', 'png', 'PNG', pdfToImages('png'));
   add('pdf', 'jpg', 'JPG', pdfToImages('jpg'));
+
+  ['odt'].forEach(function (e) { add(e, 'pdf', 'PDF', odtToPdf); add(e, 'txt', 'TXT', odtToText); });
+  ['rtf'].forEach(function (e) { add(e, 'pdf', 'PDF', rtfToPdf); add(e, 'txt', 'TXT', rtfToText); });
+
+  ['tif', 'tiff'].forEach(function (e) {
+    add(e, 'pdf', 'PDF', tiffToPdf);
+    add(e, 'jpg', 'JPG', tiffToImages('jpg'));
+    add(e, 'png', 'PNG', tiffToImages('png'));
+    add(e, 'ocr-txt', 'TXT (OCR)', tiffOcr('txt'));
+    add(e, 'ocr-docx', 'Word (OCR)', tiffOcr('docx'));
+  });
 
   add('docx', 'pdf', 'PDF', docxToPdf);
   add('docx', 'txt', 'TXT', docxToText);
@@ -2288,7 +2820,549 @@
     });
   });
 
+
+  /* ---------- PowerPoint (.pptx) ---------- */
+  var MSG_BADPPTX = 'هذا الملف ليس عرض PowerPoint صالحًا (تالف أو امتداده خاطئ). جرّب فتحه في PowerPoint أو استخدم الملف الأصلي. / This file is not a valid PowerPoint presentation (damaged, or the extension is wrong). Try opening it in PowerPoint, or use the original file.';
+  var EMU_PX = 9525, EMU_PT = 12700;
+  var PPT_SCHEME = { bg1: '#ffffff', tx1: '#000000', bg2: '#eeeeee', tx2: '#1f1f1f', lt1: '#ffffff', dk1: '#000000', lt2: '#e7e6e6', dk2: '#44546a', accent1: '#4472c4', accent2: '#ed7d31', accent3: '#a5a5a5', accent4: '#ffc000', accent5: '#5b9bd5', accent6: '#70ad47', hlink: '#0563c1', folHlink: '#954f72' };
+  function pptB64(bytes) {
+    var s = '', CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(s);
+  }
+  function pptColor(el) {
+    if (!el) return null;
+    var c = el.getElementsByTagName('a:srgbClr')[0];
+    if (c) return '#' + c.getAttribute('val');
+    var sc = el.getElementsByTagName('a:schemeClr')[0];
+    if (sc) {
+      var base = PPT_SCHEME[sc.getAttribute('val')];
+      if (!base) return null;
+      var tint = sc.getElementsByTagName('a:tint')[0];
+      var sh = sc.getElementsByTagName('a:shade')[0];
+      var lm = sc.getElementsByTagName('a:lumMod')[0], lo = sc.getElementsByTagName('a:lumOff')[0];
+      var r = parseInt(base.substr(1, 2), 16), g = parseInt(base.substr(3, 2), 16), b = parseInt(base.substr(5, 2), 16);
+      function hx(v) { var h = Math.round(Math.max(0, Math.min(255, v))).toString(16); return h.length < 2 ? '0' + h : h; }
+      if (tint) {
+        var t = (+tint.getAttribute('val')) / 100000;
+        return '#' + [r, g, b].map(function (c) { return hx(c * (1 - t) + 255 * t); }).join('');
+      }
+      if (sh) {
+        var k = (+sh.getAttribute('val')) / 100000;
+        return '#' + [r, g, b].map(function (c) { return hx(c * k); }).join('');
+      }
+      if (lm || lo) {
+        var mod = lm ? (+lm.getAttribute('val')) / 100000 : 1, off = lo ? (+lo.getAttribute('val')) / 100000 : 0;
+        return '#' + [r, g, b].map(function (c) { return hx(c * mod + 255 * off); }).join('');
+      }
+      return base;
+    }
+    return null;
+  }
+  function pptTxStyles(xml) {
+    var r = { title: [], body: [], other: [] };
+    if (!xml) return r;
+    var d = new DOMParser().parseFromString(xml, 'application/xml');
+    ['title', 'body', 'other'].forEach(function (k) {
+      var st = d.getElementsByTagName('p:' + k + 'Style')[0];
+      if (!st) return;
+      for (var lv = 1; lv <= 9; lv++) {
+        var lp = st.getElementsByTagName('a:lvl' + lv + 'pPr')[0];
+        if (!lp) { r[k].push(null); continue; }
+        var dr = lp.getElementsByTagName('a:defRPr')[0];
+        var bu = lp.getElementsByTagName('a:buChar')[0];
+        r[k].push({
+          algn: lp.getAttribute('algn'),
+          sz: dr && dr.getAttribute('sz') ? +dr.getAttribute('sz') : null,
+          color: dr ? pptColor(dr.getElementsByTagName('a:solidFill')[0]) : null,
+          bullet: bu ? (bu.getAttribute('char') || '\u2022') : null,
+          noBullet: !!lp.getElementsByTagName('a:buNone')[0]
+        });
+      }
+    });
+    return r;
+  }
+  function pptParaHtml(p, out, def) {
+    var pPr = p.getElementsByTagName('a:pPr')[0];
+    var algn = pPr && pPr.getAttribute('algn');
+    var rtl = !!(pPr && pPr.getAttribute('rtl') === '1');
+    var lvl = pPr && pPr.getAttribute('lvl') ? +pPr.getAttribute('lvl') : 0;
+    var bullet = '', bset = false;
+    if (pPr) {
+      var bu = pPr.getElementsByTagName('a:buChar')[0];
+      if (bu) { bullet = bu.getAttribute('char') || '\u2022'; bset = true; }
+      else if (pPr.getElementsByTagName('a:buAutoNum')[0]) { bullet = '\u2022'; bset = true; }
+      if (pPr.getElementsByTagName('a:buNone')[0]) { bullet = ''; bset = true; }
+    }
+    if (!bset && def && def.bullet) bullet = lvl >= 1 ? '\u2013' : def.bullet;
+    var runs = p.getElementsByTagName('a:r'), html = '', text = '';
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i], t = r.getElementsByTagName('a:t')[0];
+      if (!t) continue;
+      var rPr = r.getElementsByTagName('a:rPr')[0], st = [];
+      var sz = rPr && rPr.getAttribute('sz') ? +rPr.getAttribute('sz') : (def && def.sz ? def.sz : 1800);
+      st.push('font-size:' + sz / 75 + 'px');
+      if (rPr) {
+        if (rPr.getAttribute('b') === '1') st.push('font-weight:700');
+        if (rPr.getAttribute('i') === '1') st.push('font-style:italic');
+        if (rPr.getAttribute('u') && rPr.getAttribute('u') !== 'none') st.push('text-decoration:underline');
+      }
+      var col = rPr ? pptColor(rPr.getElementsByTagName('a:solidFill')[0]) : null;
+      if (col) st.push('color:' + col);
+      else if (def && def.color) st.push('color:' + def.color);
+      var tx = t.textContent;
+      text += tx;
+      html += st.length ? '<span style="' + st.join(';') + '">' + esc(tx) + '</span>' : esc(tx);
+    }
+    if (!text) return '';
+    if (bullet) {
+      out.bullets = (out.bullets || 0) + 1;
+      html = '<span class="pb">' + bullet + '</span>' + html;
+    }
+    var dir = rtl ? 'rtl' : 'ltr';
+    var da = algn || (def && def.algn);
+    var ta = da === 'ctr' ? 'center' : da === 'r' ? 'right' : da === 'just' ? 'justify' : da === 'l' ? 'left' : (rtl ? 'right' : 'left');
+    return '<p dir="' + dir + '" style="text-align:' + ta + ';margin:0;padding-' + (dir === 'rtl' ? 'right' : 'left') + ':' + (lvl * 18) + 'px">' + html + '</p>';
+  }
+  function pptTextHtml(txBody, out, def) {
+    if (!txBody) return '';
+    var bodyPr = txBody.getElementsByTagName('a:bodyPr')[0];
+    var anchor = (bodyPr && bodyPr.getAttribute('anchor')) || (def && def.anchor);
+    var paras = txBody.getElementsByTagName('a:p'), inner = '';
+    for (var i = 0; i < paras.length; i++) inner += pptParaHtml(paras[i], out, def);
+    if (!inner) return '';
+    var just = anchor === 'ctr' ? 'center' : anchor === 'b' ? 'flex-end' : 'flex-start';
+    return '<div class="ptx" style="justify-content:' + just + '">' + inner + '</div>';
+  }
+  function pptxToPdf(file, o) {
+    return libs.zip().then(function () { return readBuf(file); }).then(function (ab) {
+      var zip;
+      try { zip = fflate.unzipSync(new Uint8Array(ab)); }
+      catch (e) { throw codedError(MSG_BADPPTX, 'PPTX_INVALID'); }
+      function zt(n) { return zip[n] ? fflate.strFromU8(zip[n]) : null; }
+      function relsFor(path) {
+        var dir = path.replace(/[^\/]+$/, ''), base = path.split('/').pop();
+        var raw = zt(dir + '_rels/' + base + '.rels') || '', map = {};
+        raw.replace(/<Relationship\b[^>]*>/g, function (m) {
+          var id = /Id="([^"]+)"/.exec(m), t = /Target="([^"]+)"/.exec(m);
+          if (id && t) {
+            var tg = t[1];
+            if (tg.charAt(0) === '/') tg = tg.slice(1);
+            else if (tg.indexOf('../') === 0) tg = 'ppt/' + tg.slice(3);
+            else tg = dir + tg;
+            map[id[1]] = tg;
+          }
+          return m;
+        });
+        return map;
+      }
+      function phMap(xml) {
+        var map = {};
+        if (!xml) return map;
+        var d = new DOMParser().parseFromString(xml, 'application/xml');
+        var sps = d.getElementsByTagName('p:sp');
+        for (var i = 0; i < sps.length; i++) {
+          var sp = sps[i], ph = sp.getElementsByTagName('p:ph')[0];
+          if (!ph) continue;
+          var key = (ph.getAttribute('type') || 'body') + '|' + (ph.getAttribute('idx') || '0');
+          var spPr = sp.getElementsByTagName('p:spPr')[0];
+          var off = spPr ? spPr.getElementsByTagName('a:off')[0] : null;
+          var ext = spPr ? spPr.getElementsByTagName('a:ext')[0] : null;
+          var lvl = sp.getElementsByTagName('a:lvl1pPr')[0];
+          var def = lvl ? lvl.getElementsByTagName('a:defRPr')[0] : null;
+          var bodyPr = sp.getElementsByTagName('a:bodyPr')[0];
+          map[key] = {
+            x: off ? (+off.getAttribute('x')) / EMU_PX : null, y: off ? (+off.getAttribute('y')) / EMU_PX : null,
+            w: ext ? (+ext.getAttribute('cx')) / EMU_PX : null, h: ext ? (+ext.getAttribute('cy')) / EMU_PX : null,
+            sz: def && def.getAttribute('sz') ? +def.getAttribute('sz') : null,
+            algn: lvl ? lvl.getAttribute('algn') : null,
+            anchor: bodyPr ? bodyPr.getAttribute('anchor') : null,
+            color: def ? pptColor(def.getElementsByTagName('a:solidFill')[0]) : null,
+            bullet: lvl && lvl.getElementsByTagName('a:buChar')[0] ? (lvl.getElementsByTagName('a:buChar')[0].getAttribute('char') || '\u2022') : null,
+            noBullet: !!(lvl && lvl.getElementsByTagName('a:buNone')[0])
+          };
+        }
+        return map;
+      }
+      var DEF_SZ = { ctrTitle: 4400, title: 4400, subTitle: 3200, body: 2800, obj: 2800, tx: 1800 };
+      var pres = zt('ppt/presentation.xml');
+      if (!pres) throw codedError(MSG_BADPPTX, 'PPTX_INVALID');
+      var prels = relsFor('ppt/presentation.xml');
+      var m = /<p:sldSz[^>]*cx="(\d+)"[^>]*cy="(\d+)"/.exec(pres);
+      var SW = m ? +m[1] : 9144000, SH = m ? +m[2] : 6858000;
+      var order = [], lst = /<p:sldIdLst>([\s\S]*?)<\/p:sldIdLst>/.exec(pres);
+      if (lst) lst[1].replace(/<p:sldId[^>]*r:id="([^"]+)"/g, function (mm, id) { if (prels[id]) order.push(prels[id]); return mm; });
+      if (!order.length) {
+        order = Object.keys(zip).filter(function (k) { return /^ppt\/slides\/slide\d+\.xml$/.test(k); })
+          .sort(function (a, b) { return (+a.replace(/\D+/g, '')) - (+b.replace(/\D+/g, '')); });
+      }
+      if (!order.length) throw codedError(MSG_BADPPTX, 'PPTX_INVALID');
+      var masterXml = '';
+      (function () {
+        Object.keys(prels).forEach(function (id) { if (/slideMaster\d+\.xml$/.test(prels[id])) masterXml = zt(prels[id]) || masterXml; });
+      })();
+      var masterMap = phMap(masterXml);
+      var masterTx = pptTxStyles(masterXml);
+      var stats = { slides: order.length, charts: 0, chartsDrawn: 0, smartart: 0, media: 0, notes: 0, anims: 0, other: 0, images: 0, tables: 0 };
+      var PPC = ['#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47', '#264478', '#9e480e', '#636363', '#997300'];
+      function chartCachePts(ref) {
+        if (!ref) return [];
+        var cache = ref.getElementsByTagName('c:strCache')[0] || ref.getElementsByTagName('c:numCache')[0];
+        if (!cache) return [];
+        var out = [], ps = cache.getElementsByTagName('c:pt');
+        for (var i = 0; i < ps.length; i++) {
+          var v = ps[i].getElementsByTagName('c:v')[0];
+          out.push(v ? v.textContent : '');
+        }
+        return out;
+      }
+      function chartSeries(el) {
+        var ss = el.getElementsByTagName('c:ser'), out = [];
+        for (var i = 0; i < ss.length; i++) {
+          var se = ss[i];
+          var txRef = se.getElementsByTagName('c:tx')[0];
+          var name = '';
+          if (txRef) {
+            var sv = txRef.getElementsByTagName('c:v')[0];
+            var np = chartCachePts(txRef.getElementsByTagName('c:strRef')[0]);
+            name = sv ? sv.textContent : (np[0] || '');
+          }
+          var catEl = se.getElementsByTagName('c:cat')[0];
+          var cats = catEl ? chartCachePts(catEl.getElementsByTagName('c:strRef')[0] || catEl.getElementsByTagName('c:numRef')[0]) : [];
+          var valEl = se.getElementsByTagName('c:val')[0] || se.getElementsByTagName('c:yVal')[0];
+          var vals = valEl ? chartCachePts(valEl.getElementsByTagName('c:numRef')[0] || valEl.getElementsByTagName('c:numLit')[0]) : [];
+          var spPr = se.getElementsByTagName('c:spPr')[0];
+          var col = spPr ? pptColor(spPr.getElementsByTagName('a:solidFill')[0]) : null;
+          var nums = [];
+          for (var k = 0; k < vals.length; k++) { var n = parseFloat(vals[k]); nums.push(isFinite(n) ? n : 0); }
+          out.push({ name: name, cats: cats, vals: nums, color: col || PPC[i % PPC.length] });
+        }
+        return out;
+      }
+      function chartSvg(el) {
+        var cd = el.getElementsByTagName('a:graphicData')[0];
+        var cref = cd ? cd.getElementsByTagName('c:chart')[0] : null;
+        var rid = cref && (cref.getAttribute('r:id') || cref.getAttribute('r:embed'));
+        return rid || null;
+      }
+      function renderChart(gf, srels, g) {
+        var rid = chartSvg(gf);
+        var path = rid && srels[rid];
+        if (!path || !zip[path]) return null;
+        var xml = zt(path);
+        if (!xml) return null;
+        var d = new DOMParser().parseFromString(xml, 'application/xml');
+        var plot = d.getElementsByTagName('c:plotArea')[0];
+        if (!plot) return null;
+        var kind = '', host = null;
+        ['c:barChart', 'c:lineChart', 'c:pieChart', 'c:areaChart', 'c:doughnutChart'].forEach(function (t) {
+          if (!host && plot.getElementsByTagName(t)[0]) { host = plot.getElementsByTagName(t)[0]; kind = t; }
+        });
+        if (!host) return null;
+        var ser = chartSeries(host);
+        if (!ser.length || !ser[0].vals.length) return null;
+        var titleEl = d.getElementsByTagName('c:title')[0];
+        var title = '';
+        if (titleEl) {
+          var ts = titleEl.getElementsByTagName('a:t');
+          for (var i = 0; i < ts.length; i++) title += ts[i].textContent;
+        }
+        var dirBar = (host.getElementsByTagName('c:barDir')[0] || {}).getAttribute ? (host.getElementsByTagName('c:barDir')[0].getAttribute('val') || 'col') : 'col';
+        var W = 640, H = 400, L = 62, R = 16, T = title ? 40 : 16, B = 54;
+        var pw = W - L - R, phh = H - T - B;
+        var out = [];
+        var fam = 'Tahoma,Arial,sans-serif';
+        function esc2(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+        if (title) out.push('<text x="' + (W / 2) + '" y="24" text-anchor="middle" font-family="' + fam + '" font-size="19" font-weight="700" fill="#404040">' + esc2(title) + '</text>');
+        var isPie = kind === 'c:pieChart' || kind === 'c:doughnutChart';
+        if (isPie) {
+          var vals = ser[0].vals, cats = ser[0].cats;
+          var tot = vals.reduce(function (a, b) { return a + Math.abs(b); }, 0) || 1;
+          var cx = W / 2, cy = T + phh / 2, rad = Math.min(pw, phh) / 2 - 10, ang = -Math.PI / 2;
+          for (var i = 0; i < vals.length; i++) {
+            var frac = Math.abs(vals[i]) / tot, a2 = ang + frac * Math.PI * 2;
+            var x1 = cx + rad * Math.cos(ang), y1 = cy + rad * Math.sin(ang);
+            var x2 = cx + rad * Math.cos(a2), y2 = cy + rad * Math.sin(a2);
+            var large = frac > 0.5 ? 1 : 0;
+            var col = ser[0].color ? (i === 0 ? ser[0].color : PPC[i % PPC.length]) : PPC[i % PPC.length];
+            if (frac >= 0.999) out.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + rad + '" fill="' + col + '"/>');
+            else out.push('<path d="M' + cx + ' ' + cy + ' L' + x1.toFixed(1) + ' ' + y1.toFixed(1) + ' A' + rad + ' ' + rad + ' 0 ' + large + ' 1 ' + x2.toFixed(1) + ' ' + y2.toFixed(1) + ' Z" fill="' + col + '" stroke="#fff" stroke-width="1.5"/>');
+            var mid = (ang + a2) / 2, lx = cx + (rad * 0.62) * Math.cos(mid), ly = cy + (rad * 0.62) * Math.sin(mid);
+            var pct = Math.round(frac * 100);
+            if (pct >= 6) out.push('<text x="' + lx.toFixed(1) + '" y="' + (ly + 5).toFixed(1) + '" text-anchor="middle" font-family="' + fam + '" font-size="14" fill="#fff">' + pct + '%</text>');
+            ang = a2;
+          }
+          out.push('</svg>');
+          return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" width="' + Math.round(g.w) + '" height="' + Math.round(g.h) + '" style="display:block;width:100%;height:100%">' + out.join('');
+        }
+        var max = 0, min = 0;
+        ser.forEach(function (sr) { sr.vals.forEach(function (v) { if (v > max) max = v; if (v < min) min = v; }); });
+        if (max === 0 && min === 0) max = 1;
+        var nice = Math.pow(10, Math.floor(Math.log(Math.abs(max || 1)) / Math.LN10));
+        var top = Math.ceil(max / nice) * nice;
+        if (top === max) top = max + nice;
+        var lo = min < 0 ? Math.floor(min / nice) * nice : 0;
+        var range = top - lo || 1;
+        function yOf(v) { return T + phh - ((v - lo) / range) * phh; }
+        out.push('<line x1="' + L + '" y1="' + (T + phh) + '" x2="' + (L + pw) + '" y2="' + (T + phh) + '" stroke="#b0b0b0"/>');
+        out.push('<line x1="' + L + '" y1="' + T + '" x2="' + L + '" y2="' + (T + phh) + '" stroke="#b0b0b0"/>');
+        for (var t = 0; t <= 5; t++) {
+          var vv = lo + (range * t) / 5, yy = yOf(vv);
+          out.push('<line x1="' + L + '" y1="' + yy.toFixed(1) + '" x2="' + (L + pw) + '" y2="' + yy.toFixed(1) + '" stroke="#e6e6e6"/>');
+          out.push('<text x="' + (L - 8) + '" y="' + (yy + 4).toFixed(1) + '" text-anchor="end" font-family="' + fam + '" font-size="12" fill="#595959">' + (Math.round(vv * 100) / 100) + '</text>');
+        }
+        var cats0 = ser[0].cats, ncat = Math.max(cats0.length, ser[0].vals.length);
+        var horiz = kind === 'c:barChart' && dirBar === 'bar';
+        if (horiz) {
+          var bandH = phh / ncat;
+          for (var c2 = 0; c2 < ncat; c2++) {
+            var bw = bandH / (ser.length + 1);
+            for (var si2 = 0; si2 < ser.length; si2++) {
+              var v2 = ser[si2].vals[c2] || 0;
+              var x0 = L + ((v2 - lo) / range) * pw;
+              out.push('<rect x="' + L + '" y="' + (T + c2 * bandH + bw * 0.6 + si2 * bw).toFixed(1) + '" width="' + Math.max(0, x0 - L).toFixed(1) + '" height="' + (bw * 0.8).toFixed(1) + '" fill="' + ser[si2].color + '"/>');
+            }
+            var lbl = cats0[c2] || '';
+            out.push('<text x="' + (L - 8) + '" y="' + (T + c2 * bandH + bandH / 2 + 4).toFixed(1) + '" text-anchor="end" font-family="' + fam + '" font-size="12" fill="#404040" style="display:none">' + esc2(lbl) + '</text>');
+          }
+          for (var c3 = 0; c3 < ncat; c3++) {
+            out.push('<text x="' + (L + 4) + '" y="' + (T + c3 * bandH + bandH / 2 + 4).toFixed(1) + '" font-family="' + fam + '" font-size="12" fill="#404040">' + esc2(cats0[c3] || '') + '</text>');
+          }
+        } else if (kind === 'c:lineChart' || kind === 'c:areaChart') {
+          var bandW = pw / ncat;
+          for (var s3 = 0; s3 < ser.length; s3++) {
+            var pts2 = [], area = [];
+            for (var c4 = 0; c4 < ncat; c4++) {
+              var px = L + bandW * (c4 + 0.5), py = yOf(ser[s3].vals[c4] || 0);
+              pts2.push(px.toFixed(1) + ',' + py.toFixed(1));
+              area.push(px.toFixed(1) + ' ' + py.toFixed(1));
+            }
+            if (kind === 'c:areaChart') out.push('<polygon points="' + (L + bandW * 0.5) + ' ' + (T + phh) + ' ' + area.join(' ') + ' ' + (L + bandW * (ncat - 0.5)) + ' ' + (T + phh) + '" fill="' + ser[s3].color + '" opacity="0.65"/>');
+            out.push('<polyline points="' + pts2.join(' ') + '" fill="none" stroke="' + ser[s3].color + '" stroke-width="2.5"/>');
+            for (var p3 = 0; p3 < pts2.length; p3++) {
+              var xy = pts2[p3].split(',');
+              out.push('<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="3.2" fill="' + ser[s3].color + '"/>');
+            }
+          }
+          for (var c5 = 0; c5 < ncat; c5++) {
+            out.push('<text x="' + (L + bandW * (c5 + 0.5)).toFixed(1) + '" y="' + (T + phh + 18) + '" text-anchor="middle" font-family="' + fam + '" font-size="12" fill="#404040">' + esc2(cats0[c5] || '') + '</text>');
+          }
+        } else {
+          var band = pw / ncat, bw2 = band / (ser.length + 1);
+          for (var c6 = 0; c6 < ncat; c6++) {
+            for (var s4 = 0; s4 < ser.length; s4++) {
+              var v4 = ser[s4].vals[c6] || 0;
+              var yTop = yOf(Math.max(v4, 0)), yBot = yOf(Math.min(v4, 0));
+              var x4 = L + band * c6 + bw2 * 0.6 + s4 * bw2;
+              out.push('<rect x="' + x4.toFixed(1) + '" y="' + yTop.toFixed(1) + '" width="' + (bw2 * 0.8).toFixed(1) + '" height="' + Math.max(0.5, yBot - yTop).toFixed(1) + '" fill="' + ser[s4].color + '"/>');
+            }
+            out.push('<text x="' + (L + band * (c6 + 0.5)).toFixed(1) + '" y="' + (T + phh + 18) + '" text-anchor="middle" font-family="' + fam + '" font-size="12" fill="#404040">' + esc2(cats0[c6] || '') + '</text>');
+          }
+        }
+        out.push('</svg>');
+        return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" width="' + Math.round(g.w) + '" height="' + Math.round(g.h) + '" style="display:block;width:100%;height:100%">' + out.join('');
+      }
+      var PXW = SW / EMU_PX, PXH = SH / EMU_PX;
+      var W = Math.round(PXW), H = Math.round(PXH);
+      var CSS = '*{box-sizing:border-box}.ffslide{position:relative;overflow:hidden;background:#fff;font-family:Tahoma,"Noto Naskh Arabic","Segoe UI",Arial,sans-serif;line-height:1.2;color:#000}.ffslide .sh{position:absolute}.ffslide .ptx{display:flex;flex-direction:column;width:100%;height:100%;overflow:visible}.ffslide .ptx p{font-size:18px}.ffslide .pb{display:inline-block;margin:0 6px;color:inherit}.ffslide img{width:100%;height:100%;object-fit:contain}.ffslide table{border-collapse:collapse;width:100%;height:100%;table-layout:fixed}.ffslide td{border:1px solid #b7b7b7;padding:4px 6px;vertical-align:top;font-size:16px;overflow:hidden}';
+      var pagesHtml = [];
+      order.forEach(function (path, si) {
+        var xml = zt(path);
+        if (!xml) return;
+        var doc = new DOMParser().parseFromString(xml, 'application/xml');
+        var srels = relsFor(path);
+        var layoutPath = '', layoutXml = '';
+        Object.keys(srels).forEach(function (id) { if (/slideLayout\d+\.xml$/.test(srels[id])) layoutPath = srels[id]; });
+        if (layoutPath) layoutXml = zt(layoutPath) || '';
+        var layoutMap = phMap(layoutXml);
+        var out = {};
+        var bg = doc.getElementsByTagName('p:bg')[0];
+        var bgc = bg ? pptColor(bg.getElementsByTagName('p:bgPr')[0] ? bg.getElementsByTagName('p:bgPr')[0].getElementsByTagName('a:solidFill')[0] : null) : null;
+        if (doc.getElementsByTagName('p:timing').length) stats.anims++;
+        var tree = doc.getElementsByTagName('p:spTree')[0];
+        var html = '';
+        function geom(el) {
+          var off = el.getElementsByTagName('a:off')[0], ext = el.getElementsByTagName('a:ext')[0];
+          if (!off || !ext) return null;
+          return { x: (+off.getAttribute('x')) / EMU_PX, y: (+off.getAttribute('y')) / EMU_PX, w: (+ext.getAttribute('cx')) / EMU_PX, h: (+ext.getAttribute('cy')) / EMU_PX };
+        }
+        function box(g, style, inner) {
+          if (!g) return '';
+          var st = 'left:' + g.x.toFixed(1) + 'px;top:' + g.y.toFixed(1) + 'px;width:' + Math.max(1, g.w).toFixed(1) + 'px;height:' + Math.max(1, g.h).toFixed(1) + 'px;' + (style || '');
+          return '<div class="sh" style="' + st + '">' + inner + '</div>';
+        }
+        function shapeOf(sp) {
+          var spPr = sp.getElementsByTagName('p:spPr')[0];
+          var g = spPr ? geom(spPr) : null;
+          var ph = sp.getElementsByTagName('p:ph')[0];
+          var def = null;
+          if (ph) {
+            var ptype = ph.getAttribute('type') || 'body';
+            var pidx = ph.getAttribute('idx') || '0';
+            var cand = [layoutMap[ptype + '|' + pidx], layoutMap[ptype + '|0'], masterMap[ptype + '|' + pidx], masterMap[ptype + '|0'], masterMap[ptype + '|1'], masterMap['body|1']].filter(Boolean);
+            var dsz = null, dalgn = null, danchor = null, dcol = null, dbul = null, geo = null;
+            cand.forEach(function (c) {
+              if (!dsz && c.sz) dsz = c.sz;
+              if (!dalgn && c.algn) dalgn = c.algn;
+              if (!danchor && c.anchor) danchor = c.anchor;
+              if (!dcol && c.color) dcol = c.color;
+              if (dbul === null) { if (c.noBullet) dbul = ''; else if (c.bullet) dbul = c.bullet; }
+              if (!geo && c.x != null && c.w) geo = c;
+            });
+            var tsKey = /^(ctrTitle|title)$/.test(ptype) ? 'title' : /^(subTitle|body|obj)$/.test(ptype) ? 'body' : 'other';
+            var tsl = (masterTx[tsKey] && masterTx[tsKey][0]) || {};
+            if (!dsz && tsl.sz) dsz = tsl.sz;
+            if (!dalgn && tsl.algn) dalgn = tsl.algn;
+            if (!dcol && tsl.color) dcol = tsl.color;
+            if (dbul === null) dbul = /^(body|obj)$/.test(ptype) ? (tsl.noBullet ? '' : (tsl.bullet || '\u2022')) : '';
+            def = { sz: dsz || DEF_SZ[ptype] || 1800, algn: dalgn, anchor: danchor, color: dcol, bullet: dbul };
+            if (!g && geo) g = { x: geo.x, y: geo.y, w: geo.w, h: geo.h };
+          }
+          if (!g) { stats.other++; return ''; }
+          var prst = spPr.getElementsByTagName('a:prstGeom')[0];
+          var kind = prst ? prst.getAttribute('prst') : 'rect';
+          var fill = pptColor(spPr.getElementsByTagName('a:solidFill')[0]);
+          var ln = spPr.getElementsByTagName('a:ln')[0];
+          var lnCol = ln ? pptColor(ln.getElementsByTagName('a:solidFill')[0]) : null;
+          var radius = kind === 'ellipse' ? '50%' : (kind === 'roundRect' ? '8px' : '0');
+          if (kind !== 'rect' && kind !== 'roundRect' && kind !== 'ellipse' && kind !== 'line' && kind !== 'flowChartProcess') stats.other++;
+          var st = 'background:' + (fill || 'transparent') + ';border-radius:' + radius + ';' + (lnCol ? 'border:1px solid ' + lnCol + ';' : '');
+          var txt = pptTextHtml(sp.getElementsByTagName('p:txBody')[0], out, def);
+          if (kind === 'line') return box(g, 'border-top:1px solid ' + (lnCol || '#000') + ';', '');
+          return box(g, st, txt);
+        }
+        function picOf(pic) {
+          var spPr = pic.getElementsByTagName('p:spPr')[0];
+          var g = spPr ? geom(spPr) : null;
+          if (!g) return '';
+          var blip = pic.getElementsByTagName('a:blip')[0];
+          var rid = blip && blip.getAttribute('r:embed');
+          var target = rid && srels[rid];
+          if (!target || !zip[target]) { stats.other++; return ''; }
+          var ext = (target.split('.').pop() || '').toLowerCase();
+          var mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'svg' ? 'image/svg+xml' : ext === 'webp' ? 'image/webp' : 'image/png';
+          stats.images++;
+          return box(g, '', '<img src="data:' + mime + ';base64,' + pptB64(zip[target]) + '" alt=""/>');
+        }
+        function tableOf(gf) {
+          var tbl = gf.getElementsByTagName('a:tbl')[0];
+          if (!tbl) return '';
+          var spPr = gf.getElementsByTagName('p:xfrm')[0];
+          var g = null;
+          if (spPr) {
+            var off = spPr.getElementsByTagName('a:off')[0], ext = spPr.getElementsByTagName('a:ext')[0];
+            if (off && ext) g = { x: (+off.getAttribute('x')) / EMU_PX, y: (+off.getAttribute('y')) / EMU_PX, w: (+ext.getAttribute('cx')) / EMU_PX, h: (+ext.getAttribute('cy')) / EMU_PX };
+          }
+          if (!g) return '';
+          stats.tables++;
+          var cols = tbl.getElementsByTagName('a:gridCol'), total = 0, widths = [];
+          for (var i = 0; i < cols.length; i++) { var w = +cols[i].getAttribute('w'); widths.push(w); total += w; }
+          var rows = tbl.getElementsByTagName('a:tr'), body = '';
+          for (var ri = 0; ri < rows.length; ri++) {
+            var tcs = rows[ri].getElementsByTagName('a:tc'), tr = '';
+            for (var ci = 0; ci < tcs.length; ci++) {
+              var tc = tcs[ci], tcPr = tc.getElementsByTagName('a:tcPr')[0];
+              var fill = tcPr ? pptColor(tcPr.getElementsByTagName('a:solidFill')[0]) : null;
+              var cellTxt = pptTextHtml(tc.getElementsByTagName('a:txBody')[0] || tc.getElementsByTagName('p:txBody')[0], out);
+              tr += '<td style="' + (fill ? 'background:' + fill + ';' : '') + (widths[ci] && total ? 'width:' + (widths[ci] / total * 100).toFixed(2) + '%;' : '') + '">' + cellTxt + '</td>';
+            }
+            body += '<tr>' + tr + '</tr>';
+          }
+          return box(g, '', '<table>' + body + '</table>');
+        }
+        function walk(node) {
+          for (var i = 0; i < node.children.length; i++) {
+            var el = node.children[i], tag = el.tagName;
+            if (tag === 'p:sp') html += shapeOf(el);
+            else if (tag === 'p:pic') html += picOf(el);
+            else if (tag === 'p:graphicFrame') {
+              var uri = el.getElementsByTagName('a:graphicData')[0];
+              var u = uri ? uri.getAttribute('uri') || '' : '';
+              if (/table/.test(u)) html += tableOf(el);
+              else if (/chart/.test(u)) {
+                var svg = renderChart(el, srels, geom(el.getElementsByTagName('p:xfrm')[0] ? el : el));
+                var cg = el.getElementsByTagName('p:xfrm')[0];
+                var cgeo = cg ? geom(el) : null;
+                if (svg && cgeo) { stats.chartsDrawn++; html += box(cgeo, 'background:#fff;', svg); }
+                else stats.charts++;
+              }
+              else if (/diagram/.test(u)) stats.smartart++;
+              else stats.other++;
+            } else if (tag === 'p:grpSp') {
+              stats.other++;
+              walk(el);
+            } else if (tag === 'p:cxnSp') html += shapeOf(el);
+            else if (tag === 'p:contentPart' || tag === 'mc:AlternateContent') stats.other++;
+          }
+        }
+        if (tree) walk(tree);
+        if (zt('ppt/notesSlides/notesSlide' + (si + 1) + '.xml')) stats.notes++;
+        pagesHtml.push('<div class="ffslide" style="width:' + W + 'px;height:' + H + 'px;' + (bgc ? 'background:' + bgc + ';' : '') + '">' + html + '</div>');
+      });
+      if (!pagesHtml.length) throw codedError(MSG_BADPPTX, 'PPTX_INVALID');
+      var scale = Math.min(1.5, 2400 / Math.max(W, H));
+      var outPages = [], chain = Promise.resolve();
+      pagesHtml.forEach(function (slideHtml, i) {
+        chain = chain.then(function () {
+          var xml = '<div xmlns="http://www.w3.org/1999/xhtml"><style>' + CSS + '</style>' + slideHtml + '</div>';
+          var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><foreignObject x="0" y="0" width="' + W + '" height="' + H + '">' + xml + '</foreignObject></svg>';
+          return svgToCanvas(svg, W, H, scale).then(function (c) {
+            return canvasBlob(c, 'image/jpeg', 0.88).then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
+              outPages.push({ w: c.width, h: c.height, data: new Uint8Array(ab), pw: SW / EMU_PT, ph: SH / EMU_PT });
+              c.width = c.height = 0;
+              if (o.onProgress) o.onProgress((i + 1) / pagesHtml.length);
+            });
+          });
+        });
+      });
+      return chain.then(function () {
+        var res = { blob: buildPdfFromJpegs(outPages), name: base(file.name) + '.pdf', note: 'pdf-raster', stats: stats };
+        var skipped = [];
+        if (stats.charts) skipped.push(stats.charts + ' chart(s)');
+        if (stats.smartart) skipped.push(stats.smartart + ' SmartArt');
+        if (stats.media) skipped.push(stats.media + ' video/audio');
+        if (stats.other) skipped.push(stats.other + ' other object(s)');
+        var ar = 'الشرائح تُرسم صورًا، فالنص غير قابل للتحديد.';
+        var en = 'Slides are drawn as images, so the text is not selectable.';
+        if (skipped.length) {
+          ar += ' لم تُنقل: ' + skipped.join('، ') + '.';
+          en += ' Not carried over: ' + skipped.join(', ') + '.';
+        }
+        if (stats.chartsDrawn) {
+          ar += ' أُعيد رسم ' + stats.chartsDrawn + ' مخطط بأعمدة أو خطوط مبسطة، وقد يختلف التنسيق عن PowerPoint.';
+          en += ' ' + stats.chartsDrawn + ' chart(s) redrawn as simple bars/lines, styling may differ from PowerPoint.';
+        }
+        if (stats.anims) {
+          ar += ' الرسوم المتحركة والانتقالات غير موجودة في PDF.';
+          en += ' Animations and transitions do not exist in a PDF.';
+        }
+        ar += ' الخطوط هي خطوط الجهاز، وقد يختلف التنسيق قليلًا عن PowerPoint.';
+        en += ' Fonts are the device fonts, so spacing can differ slightly from PowerPoint.';
+        res.noteText = ar + ' / ' + en;
+        return res;
+      });
+    }).catch(function (e) {
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADPPTX, 'PPTX_INVALID');
+    });
+  }
+
+  function textToPdf(file, o) {
+    return readText(file).then(function (t) {
+      if (!t.trim()) throw codedError(MSG_EMPTY_TEXT, 'EMPTY_TEXT');
+      var rtl = isRTLText(t);
+      var paras = t.replace(/\r\n/g, '\n').split('\n').map(function (line) {
+        return '<p>' + (line.trim() ? esc(line) : '&nbsp;') + '</p>';
+      }).join('');
+      var html = '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:Tajawal,Tahoma,Arial,sans-serif;font-size:12pt;line-height:1.7;direction:' +
+        (rtl ? 'rtl' : 'ltr') + ';text-align:' + (rtl ? 'right' : 'left') + ';padding:0;margin:0}p{margin:0 0 6pt}</style></head><body>' + paras + '</body></html>';
+      return htmlToPdf(fileFromHtml(html, file.name), o);
+    });
+  }
+  add('txt', 'pdf', 'PDF', textToPdf);
+
   add('html', 'pdf', 'PDF', htmlToPdf);
+  add('pptx', 'pdf', 'PDF', pptxToPdf);
   var ALIASES = { jpeg: 'jpg', htm: 'html', markdown: 'md', text: 'txt' };
   function norm(e) { return ALIASES[e] || e; }
 
@@ -2309,7 +3383,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
