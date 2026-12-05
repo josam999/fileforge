@@ -1,80 +1,132 @@
-# Verification results (2026-12-05)
+# Verification results (2026-12-05, second run)
 
-Every conversion below ran in headless Chrome 157 through `FF.convert` on the real files in `tests/samples`. Outputs were then checked with outside tools (pdftotext, LibreOffice, Pillow, Chrome rendering, JSON/CSV parsers), not only by file size.
+Every conversion below ran in headless Chrome 157 through `FF.convert` on the real files in `tests/samples`. Outputs were checked with outside tools (pdftotext, LibreOffice, Chrome rendering, JSON/CSV parsers), not only by file size.
 
-Run: `python3 -m http.server 8123` in the repo root, then `NODE_PATH=<puppeteer-core> node tests/run.js tests/jobs.json`.
+Run: `python3 -m http.server 8123` in the repo root, then `NODE_PATH=<puppeteer-core> node run.js jobs.json` (harness: `tests/harness.html`).
 
-Not tested: real phones, Safari and Firefox (WEBP encoding does not work in Safari and the tool says so), files over a few MB, password-protected PDFs, scanned PDFs (they have no text and fail with a clear message), .doc (old Word) files.
+## What changed in this run
+
+1. **Image-only PDFs are detected before conversion** and refused with a clear Arabic/English message instead of producing an empty document. A fast sample check reads up to 10 pages spread over the file before full extraction, so a 277-page scanned book fails in under a second. Watermark URLs and lines repeated on most pages do not count as text; a short real document is never refused (a 1-page file with 5 letters passes).
+2. **OCR added** (tesseract.js 6.0.1, LSTM core, `tessdata_fast` ara + eng, all served from `vendor/`, loaded only when OCR is used). Runs page by page in a worker, keeps only text in memory, shows page progress and a cancel button, and can output TXT or Word.
+3. **Word output rewritten** as a fuller OOXML package (styles, settings with `compatibilityMode` 15, docProps, document rels) to remove the "old format" warning some viewers show for minimal .docx files.
+4. **Password-protected PDFs** get their own message instead of a raw pdf.js error.
+
+## Image-only detection (unit checks, `FF._internal.checkExtractable`)
+
+| Input | Result |
+|---|---|
+| 1 page, "مرحبا" | passes (was wrongly refused before this run) |
+| 2 pages, watermark URL only | refused as image-only |
+| 3 pages, same watermark line repeated | refused as image-only |
+| 3 short real slides ("شكرا لكم", "أسئلة", "نهاية العرض") | passes |
+| 2 pages of real book text + watermark URL | passes |
+| 277-page scanned Arabic book (the user's file) | refused in ~0.3 s, no file produced |
+
+## OCR, measured
+
+Machine: headless Chrome 157 on the sandbox CPU (not a phone, so treat these as a floor).
+
+| File | Pages | Time | Notes |
+|---|---|---|---|
+| `user-p3.pdf` (3 pages of the user's scanned Arabic book) | 3 | 3.9 s total (3.2 s first page incl. engine load, then 1.8 s, 1.3 s) | Arabic body text came out readable |
+| `user-p10.pdf` (contents pages of the same book) | 3 | 3.9 s | chapter titles read correctly |
+| `ar-page-2.png` (150 dpi render of one page) | 1 | 1.5 s | Arabic readable |
+| `user-book.pdf` (full 277 pages) | cancelled at page 19 | 30 s | heap stayed 2-9 MB the whole time; partial TXT 18.7 KB was produced |
+| 8-page extract, cancelled at page 5 | 5 | 6 s | partial file produced with a note |
+
+Text quality on the user's real book (page 10, contents):
+
+```
+المحتويات
+الفصل الأول
+لماذا يتصادم المريخ والزهرة
+الفصل الثالث
+ضغط الهرمونات لدى المريخيين والزهراوات
+```
+
+Errors seen in the same sample: `الضغوط` -> `الضفوط`, `الزهرة` -> `الرهرة` on a title page, and Arabic-Indic page numbers turning into junk (`١٠١` -> `101`, `+ "2`). So: body text is usable, short headings and numbers need a human check. The UI says this plainly in Arabic and English.
+
+The generated OCR .docx opened in LibreOffice (converted to TXT and PDF) with the Arabic intact.
+
+## Not tested
+
+Real phones, Safari and Firefox (WEBP encoding does not work in Safari and the tool says so), .doc (old Word) files, PDFs whose fonts have no Unicode map (the message exists, no sample file was found to trigger it), OCR on an English-only photo.
 
 ## Raw run log
+
 ```
-OK   ar-chrome.pdf > txt -> ar-chrome.txt 572 text/plain;charset=utf-8  325ms
-OK   ar-chrome.pdf > docx -> ar-chrome.docx 1491 application/vnd.openxmlformats-officedocument.wordprocessingml.document  240ms
-OK   ar-chrome.pdf > png -> ar-chrome-png.zip 151237 application/zip 2 pages 277ms
-OK   ar-chrome.pdf > jpg -> ar-chrome-jpg.zip 88632 application/zip 2 pages 264ms
-OK   ar-word.pdf > txt -> ar-word.txt 484 text/plain;charset=utf-8  214ms
-OK   ar-word.pdf > docx -> ar-word.docx 1420 application/vnd.openxmlformats-officedocument.wordprocessingml.document  213ms
-OK   en-chrome.pdf > txt -> en-chrome.txt 158 text/plain;charset=utf-8  198ms
-OK   en-chrome.pdf > docx -> en-chrome.docx 1191 application/vnd.openxmlformats-officedocument.wordprocessingml.document  230ms
-OK   en-chrome.pdf > png -> en-chrome-png.zip 119082 application/zip 2 pages 242ms
-OK   ar.docx > pdf -> ar.pdf 57561 application/pdf pdf-raster 238ms
+OK   ar-chrome.pdf > txt -> ar-chrome.txt 572 text/plain;charset=utf-8  326ms
+OK   ar-chrome.pdf > docx -> ar-chrome.docx 3529 application/vnd.openxmlformats-officedocument.wordprocessingml.document  283ms
+OK   ar-chrome.pdf > png -> ar-chrome-png.zip 151237 application/zip 2 pages 338ms
+OK   ar-chrome.pdf > jpg -> ar-chrome-jpg.zip 88632 application/zip 2 pages 340ms
+OK   ar-word.pdf > txt -> ar-word.txt 484 text/plain;charset=utf-8  236ms
+OK   ar-word.pdf > docx -> ar-word.docx 3460 application/vnd.openxmlformats-officedocument.wordprocessingml.document  215ms
+OK   en-chrome.pdf > txt -> en-chrome.txt 158 text/plain;charset=utf-8  242ms
+OK   en-chrome.pdf > docx -> en-chrome.docx 3228 application/vnd.openxmlformats-officedocument.wordprocessingml.document  211ms
+OK   en-chrome.pdf > png -> en-chrome-png.zip 119082 application/zip 2 pages 241ms
+OK   ar.docx > pdf -> ar.pdf 57561 application/pdf pdf-raster 243ms
 OK   ar.docx > txt -> ar.txt 494 text/plain;charset=utf-8  120ms
 OK   ar.docx > html -> ar.html 1166 text/html;charset=utf-8  123ms
 OK   en.docx > pdf -> en.pdf 28938 application/pdf pdf-raster 148ms
-OK   en.docx > txt -> en.txt 84 text/plain;charset=utf-8  114ms
+OK   en.docx > txt -> en.txt 84 text/plain;charset=utf-8  115ms
 OK   en.docx > html -> en.html 547 text/html;charset=utf-8  118ms
-OK   multi.xlsx > csv -> multi-csv.zip 426 application/zip 2 sheets 49ms
-OK   multi.xlsx > json -> multi.json 408 application/json;charset=utf-8  12ms
-OK   multi.xls > csv -> multi-csv.zip 426 application/zip 2 sheets 14ms
-OK   multi.xls > json -> multi.json 408 application/json;charset=utf-8  7ms
-OK   single.xlsx > csv -> single.csv 40 text/csv;charset=utf-8  15ms
-OK   single.xlsx > json -> single.json 106 application/json;charset=utf-8  9ms
-OK   photo.png > png -> photo-compressed.png 375791 image/png  33ms
+OK   multi.xlsx > csv -> multi-csv.zip 426 application/zip 2 sheets 48ms
+OK   multi.xlsx > json -> multi.json 408 application/json;charset=utf-8  8ms
+OK   multi.xls > csv -> multi-csv.zip 426 application/zip 2 sheets 12ms
+OK   multi.xls > json -> multi.json 408 application/json;charset=utf-8  6ms
+OK   single.xlsx > csv -> single.csv 40 text/csv;charset=utf-8  11ms
+OK   single.xlsx > json -> single.json 106 application/json;charset=utf-8  6ms
+OK   photo.png > png -> photo-compressed.png 375791 image/png  32ms
 OK   photo.png > jpg -> photo.jpg 44040 image/jpeg  14ms
-OK   photo.png > webp -> photo.webp 40548 image/webp  41ms
+OK   photo.png > webp -> photo.webp 40548 image/webp  42ms
 OK   photo.png > bmp -> photo.bmp 720054 image/bmp  39ms
 OK   photo.png > svg -> photo.svg 501300 image/svg+xml svg-embed 38ms
 OK   photo.jpg > png -> photo.png 523560 image/png  37ms
-OK   photo.jpg > jpg -> photo-compressed.jpg 44140 image/jpeg  13ms
-OK   photo.jpg > webp -> photo.webp 39804 image/webp  40ms
+OK   photo.jpg > jpg -> photo-compressed.jpg 44140 image/jpeg  14ms
+OK   photo.jpg > webp -> photo.webp 39804 image/webp  42ms
 OK   photo.jpg > bmp -> photo.bmp 720054 image/bmp  33ms
-OK   photo.jpg > svg -> photo.svg 698324 image/svg+xml svg-embed 55ms
-OK   photo.webp > png -> photo.png 481751 image/png  49ms
-OK   photo.webp > jpg -> photo.jpg 43759 image/jpeg  16ms
-OK   photo.webp > webp -> photo-compressed.webp 41228 image/webp  42ms
+OK   photo.jpg > svg -> photo.svg 698324 image/svg+xml svg-embed 56ms
+OK   photo.webp > png -> photo.png 481751 image/png  47ms
+OK   photo.webp > jpg -> photo.jpg 43759 image/jpeg  14ms
+OK   photo.webp > webp -> photo-compressed.webp 41228 image/webp  43ms
 OK   photo.webp > bmp -> photo.bmp 720054 image/bmp  39ms
 OK   photo.webp > svg -> photo.svg 642580 image/svg+xml svg-embed 46ms
-OK   photo.bmp > png -> photo.png 375791 image/png  33ms
-OK   photo.bmp > jpg -> photo.jpg 44040 image/jpeg  13ms
+OK   photo.bmp > png -> photo.png 375791 image/png  34ms
+OK   photo.bmp > jpg -> photo.jpg 44040 image/jpeg  14ms
 OK   photo.bmp > webp -> photo.webp 40548 image/webp  41ms
-OK   photo.bmp > svg -> photo.svg 501300 image/svg+xml svg-embed 39ms
-OK   icon.svg > png -> icon.png 3434 image/png  12ms
+OK   photo.bmp > svg -> photo.svg 501300 image/svg+xml svg-embed 38ms
+OK   icon.svg > png -> icon.png 3434 image/png  13ms
 OK   icon.svg > jpg -> icon.jpg 2115 image/jpeg  7ms
-OK   icon.svg > webp -> icon.webp 1474 image/webp  21ms
-OK   icon.svg > bmp -> icon.bmp 72054 image/bmp  14ms
-OK   transparent.png > png -> transparent-compressed.png 3104 image/png  8ms
-OK   transparent.png > jpg -> transparent.jpg 3510 image/jpeg  7ms
-OK   transparent.png > webp -> transparent.webp 2172 image/webp  11ms
-OK   transparent.png > bmp -> transparent.bmp 180054 image/bmp  11ms
+OK   icon.svg > webp -> icon.webp 1474 image/webp  9ms
+OK   icon.svg > bmp -> icon.bmp 72054 image/bmp  10ms
+OK   transparent.png > png -> transparent-compressed.png 3104 image/png  9ms
+OK   transparent.png > jpg -> transparent.jpg 3510 image/jpeg  13ms
+OK   transparent.png > webp -> transparent.webp 2172 image/webp  23ms
+OK   transparent.png > bmp -> transparent.bmp 180054 image/bmp  13ms
 OK   transparent.png > svg -> transparent.svg 4384 image/svg+xml svg-embed 7ms
-OK   sample.txt > md -> sample.md 93 text/markdown;charset=utf-8  5ms
+OK   sample.txt > md -> sample.md 93 text/markdown;charset=utf-8  6ms
 OK   sample.txt > html -> sample.html 555 text/html;charset=utf-8  4ms
 OK   sample.txt > json -> sample.json 135 application/json;charset=utf-8  3ms
 OK   sample.txt > csv -> sample.csv 99 text/csv;charset=utf-8  4ms
 OK   sample.md > txt -> sample.txt 137 text/plain;charset=utf-8  30ms
-OK   sample.md > html -> sample.html 759 text/html;charset=utf-8  4ms
-OK   sample.md > json -> sample.json 362 application/json;charset=utf-8  5ms
-OK   sample.md > csv -> sample.csv 210 text/csv;charset=utf-8  3ms
+OK   sample.md > html -> sample.html 759 text/html;charset=utf-8  5ms
+OK   sample.md > json -> sample.json 362 application/json;charset=utf-8  4ms
+OK   sample.md > csv -> sample.csv 210 text/csv;charset=utf-8  4ms
 OK   sample.html > txt -> sample.txt 104 text/plain;charset=utf-8  6ms
 OK   sample.html > md -> sample.md 153 text/markdown;charset=utf-8  4ms
 OK   sample.html > json -> sample.json 456 application/json;charset=utf-8  4ms
-OK   sample.html > csv -> sample.csv 37 text/csv;charset=utf-8  4ms
+OK   sample.html > csv -> sample.csv 37 text/csv;charset=utf-8  3ms
 OK   sample.json > txt -> sample.txt 142 text/plain;charset=utf-8  6ms
-OK   sample.json > md -> sample.md 98 text/markdown;charset=utf-8  7ms
+OK   sample.json > md -> sample.md 98 text/markdown;charset=utf-8  8ms
 OK   sample.json > html -> sample.html 591 text/html;charset=utf-8  4ms
-OK   sample.json > csv -> sample.csv 58 text/csv;charset=utf-8  4ms
-OK   sample.csv > txt -> sample.txt 59 text/plain;charset=utf-8  5ms
+OK   sample.json > csv -> sample.csv 58 text/csv;charset=utf-8  3ms
+OK   sample.csv > txt -> sample.txt 59 text/plain;charset=utf-8  6ms
 OK   sample.csv > md -> sample.md 103 text/markdown;charset=utf-8  3ms
 OK   sample.csv > html -> sample.html 601 text/html;charset=utf-8  4ms
 OK   sample.csv > json -> sample.json 148 application/json;charset=utf-8  3ms
+FAIL user-book.pdf > docx هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.
+FAIL user-book.pdf > txt هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.
+FAIL book-scanned.pdf > docx هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.
+FAIL book-scanned.pdf > txt هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.
+OK   book-scanned.pdf > jpg -> book-scanned-jpg.zip 232466 application/zip 3 pages 330ms
 ```
