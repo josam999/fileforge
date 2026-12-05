@@ -242,3 +242,17 @@ Test PDFs made with Chrome, converted in a real browser, then the .xlsx opened w
 | scanned image PDF | refused (existing scanned PDF rule) |
 
 Not covered: tables that span pages (each page is its own sheet), tables with very tight columns (they stay undetected), real-world scanned or bank-statement PDFs.
+
+
+## Excel / CSV to PDF (ff-2026-12-05-6)
+
+Real files made with openpyxl (and two CSVs), converted in a real browser, PDF pages rendered and looked at.
+
+| File | Result |
+|---|---|
+| Arabic .xlsx, RTL sheet, 70 rows x 7 columns, plus a second sheet | 4 pages, A4 portrait, 12 pt. First column on the right, Arabic text and numbers correct, long notes wrapped inside the cell, header row repeated on pages 2 and 3, sheet name as title, page numbers |
+| 18-column English .xlsx | 2 pages, font reduced to 10 pt, every column visible, nothing cut off, header repeated |
+| English .csv (quoted commas, "007") | 1 page, "007" kept as written, quoted text intact |
+| Arabic .csv (UTF-8 with BOM) | 1 page, right-to-left table, Arabic correct |
+
+Not covered: cell colors, merged cells, charts, very large sheets (limit 400 pages), real phone.
