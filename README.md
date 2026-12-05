@@ -38,6 +38,8 @@ Five tools that work on PDFs directly, in a separate section of the page:
 | ترقيم الصفحات / Page numbers | Numbers on every page, top or bottom, left, centre or right, with a starting number, three styles, and Arabic-Indic digits if wanted. |
 | علامة مائية / Watermark | Your text drawn diagonally across every page, with adjustable opacity and size. |
 | ترتيب الصفحات / Organize pages | See every page as a thumbnail, delete it, rotate it 90 degrees either way, or drag it to a new position, then download the new PDF. Thumbnails are drawn only as they scroll into view. |
+| التوقيع على PDF / Sign a PDF | Type your name and pick one of three styles, or draw with a finger or mouse. The page preview shows the signature box: drag it to move it, drag the blue dot to resize it, change pages with the buttons. Arabic names are drawn on a canvas so they shape and join correctly; the signature is a transparent PNG placed on the page at its own proportions (never stretched). |
+| تعبئة نماذج PDF / Fill PDF forms | Reads the real AcroForm fields and shows each one as an input: text, multiline text, checkbox, radio, dropdown, list. Values are written with pdf-lib, the form is flattened, and the filled copy downloads. A file with no fields says so plainly in Arabic and English instead of producing an empty copy. |
 
 Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
 
@@ -55,6 +57,9 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 - Compress always redraws pages as images: text stops being selectable, and small text PDFs get bigger. Merge and split of an encrypted PDF also turn its pages into images.
 - A 277-page book takes minutes to merge or compress on a phone, because every page is rendered one at a time.
 - Large files can be slow on a weak phone. Everything loads lazily, so only the library for the chosen conversion is downloaded.
+- Sign a PDF: the signature is an image on the page, so every viewer shows it, but it is not a certified digital signature and it does not protect the file from edits. Typed Arabic signatures wait for the Tajawal font before measuring the canvas, otherwise the last letter is clipped (found and fixed while testing).
+- Fill PDF forms: PDF form fields cannot carry shaped Arabic. English values go into the real fields; Arabic values are drawn over the field as an image and the form is flattened, so the fields cannot be edited afterwards. Fields drawn inside a scanned page or an image cannot be filled. pdf-lib's flatten leaves the output with a few invalid cross-reference entries that poppler reports as syntax errors while still rendering every page correctly; qpdf checks the same file and finds no syntax or stream errors, and pdf.js/Chrome open it normally.
+- Help page: a separate help.html (linked from the header) explains every tool and its limits in Arabic and English, so the home page stays light for a weak phone.
 
 
 ## Bad files and errors
