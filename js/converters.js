@@ -44,6 +44,7 @@
     // Turns Arabic presentation forms back into normal letters.
     return AR.test(s) ? s.normalize('NFKC') : s;
   }
+  function codedError(msg, code) { var e = new Error(msg); e.code = code; return e; }
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -73,7 +74,10 @@
   /* ---------- PDF ---------- */
   function openPdf(file) {
     return libs.pdf().then(function () { return readBuf(file); }).then(function (buf) {
-      return pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+      return pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise.catch(function (e) {
+        if (e && (e.name === 'PasswordException' || /password/i.test(e.message || ''))) throw codedError(MSG_PW, 'PDF_LOCKED');
+        throw e;
+      });
     });
   }
 
@@ -179,6 +183,14 @@
 
   function pdfParagraphs(file, onProgress) {
     return openPdf(file).then(function (pdf) {
+      // Fast check on up to 10 pages spread over the file: stop early on image-only PDFs.
+      var idx = [], step = Math.max(1, Math.floor(pdf.numPages / 10));
+      for (var q = 1; q <= pdf.numPages && idx.length < 10; q += step) idx.push(q);
+      return Promise.all(idx.map(function (n) { return pdf.getPage(n).then(pageLines); })).then(function (samp) {
+        checkExtractable({ pages: samp.map(function (l) { return { lines: l }; }) });
+        return pdf;
+      });
+    }).then(function (pdf) {
       var pages = [];
       var chain = Promise.resolve();
       for (var p = 1; p <= pdf.numPages; p++) (function (p) {
@@ -200,8 +212,46 @@
     });
   }
 
+  var MSG_IMAGE = 'هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.';
+  var MSG_FONT = 'نص هذا الملف غير قابل للاستخراج لأن خطوطه لا تحتوي خريطة يونيكود صحيحة (يظهر رموزًا غير مقروءة). لا يمكن تحويله بشكل موثوق. / The text in this PDF cannot be extracted because its fonts have no usable Unicode map (it comes out as unreadable symbols).';
+  var MSG_PW = 'هذا الملف PDF محمي بكلمة مرور، لذلك لا يمكن فتحه أو تحويله بدون كلمة السر. افتحه في قارئ PDF وأزل الحماية (أو احفظ نسخة بدون كلمة سر) ثم أعد المحاولة. / This PDF is password-protected, so it cannot be opened or converted without the password. Remove the protection or save an unprotected copy, then try again.';
+  var URLISH = /(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|info|co|io|me|ly|app|blog|site|xyz)\b)/i;
+  function normLine(t) { return t.replace(/[\s\d\u0660-\u0669]+/g, '').toLowerCase(); }
+  function checkExtractable(r) {
+    var n = r.pages.length, counts = {};
+    if (global.FF_DEBUG) console.log('check', n);
+    r.pages.forEach(function (pg) {
+      var seen = {};
+      pg.lines.forEach(function (l) { var k = normLine(l.text); if (k && !seen[k]) { seen[k] = 1; counts[k] = (counts[k] || 0) + 1; } });
+    });
+    var real = 0, bad = 0, total = 0, pageReal = [];
+    r.pages.forEach(function (pg) {
+      var pr = 0;
+      pg.lines.forEach(function (l) {
+        var k = normLine(l.text);
+        var repeated = n >= 2 && counts[k] >= Math.max(2, Math.ceil(n * 0.4));
+        if (repeated || URLISH.test(l.text)) return;
+        var letters = (l.text.match(/[A-Za-z\u0600-\u06FF\u0750-\u077F]/g) || []).length;
+        var junk = (l.text.match(/[\uE000-\uF8FF\uFFFD\u0000-\u0008\u000E-\u001F]/g) || []).length;
+        real += letters; pr += letters; bad += junk; total += l.text.length;
+      });
+      pageReal.push(pr);
+    });
+    if (total > 20 && bad / total > 0.25) throw codedError(MSG_FONT, 'PDF_FONT');
+    // Image-only rule: refuse only when nearly every page is empty of real text.
+    // Watermark URLs and lines repeated on most pages do not count as text.
+    var FLOOR = 6;
+    if (n <= 2) {
+      if (real === 0) throw codedError(MSG_IMAGE, 'IMAGE_PDF');
+      return;
+    }
+    var blank = pageReal.filter(function (c) { return c < FLOOR; }).length;
+    if (blank / n >= 0.8 && real < 20) throw codedError(MSG_IMAGE, 'IMAGE_PDF');
+  }
+
   function pdfToText(file, o) {
     return pdfParagraphs(file, o.onProgress).then(function (r) {
+      checkExtractable(r);
       var all = r.pages.map(function (pg) { return pg.lines.map(function (l) { return l.text; }).join('\n'); });
       var txt = all.join('\n\n');
       if (!txt.trim()) throw new Error('لا يوجد نص قابل للاستخراج (ربما PDF ممسوح ضوئيًا) / No extractable text (maybe a scanned PDF)');
@@ -215,20 +265,33 @@
     var inner = parts.map(function (t, i) { return (i ? '<w:br/>' : '') + '<w:t xml:space="preserve">' + escXml(t) + '</w:t>'; }).join('');
     return '<w:p><w:pPr>' + (rtl ? '<w:bidi/><w:jc w:val="left"/>' : '') + '<w:spacing w:after="160"/></w:pPr>' + run + inner + '</w:r></w:p>';
   }
-  function buildDocx(paras, pageBreakAfter) {
+  function buildDocx(paras) {
+    var NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
     var body = '';
     paras.forEach(function (p, i) {
       body += docxParagraph(p.text, p.rtl);
       if (p.pageEnd && i < paras.length - 1) body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
     });
-    var doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
-    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
-    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+    var XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    var doc = XML + '<w:document ' + NS + '><w:body>' + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
+    var styles = XML + '<w:styles ' + NS + '><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Arial"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style></w:styles>';
+    var settings = XML + '<w:settings ' + NS + '><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/><w:compatSetting w:name="overrideTableStyleFontSizeAndJustification" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/><w:compatSetting w:name="enableOpenTypeFeatures" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/><w:compatSetting w:name="doNotFlipMirrorIndents" w:uri="http://schemas.microsoft.com/office/word" w:val="1"/></w:compat></w:settings>';
+    var ct = XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>';
+    var rels = XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>';
+    var docRels = XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>';
+    var now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    var core = XML + '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:creator>FileForge</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">' + now + '</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">' + now + '</dcterms:modified></cp:coreProperties>';
+    var app = XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Office Word</Application><AppVersion>16.0000</AppVersion></Properties>';
     return libs.zip().then(function () {
       var z = fflate.zipSync({
         '[Content_Types].xml': u8(ct),
         '_rels/.rels': u8(rels),
-        'word/document.xml': u8(doc)
+        'word/document.xml': u8(doc),
+        'word/_rels/document.xml.rels': u8(docRels),
+        'word/styles.xml': u8(styles),
+        'word/settings.xml': u8(settings),
+        'docProps/core.xml': u8(core),
+        'docProps/app.xml': u8(app)
       });
       return blobOf(z, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     });
@@ -236,6 +299,7 @@
 
   function pdfToWord(file, o) {
     return pdfParagraphs(file, o.onProgress).then(function (r) {
+      checkExtractable(r);
       var paras = [];
       r.pages.forEach(function (pg) {
         pg.paras.forEach(function (p, i) {
@@ -766,6 +830,168 @@
     };
   }
 
+
+  /* ---------- OCR: scanned PDFs and images (tesseract.js, lazy) ---------- */
+  var MSG_CANCEL = 'تم إلغاء OCR ولم يُحفظ ناتج. / OCR was cancelled; nothing was saved.';
+  var MSG_OCR_EMPTY = 'لم يتعرف OCR على أي نص في هذا الملف. جرّب صورة أوضح أو دقة أعلى. / OCR found no text in this file. Try a sharper scan or a higher resolution.';
+  function loadTesseract() { return loadScript('vendor/tesseract/tesseract.min.js'); }
+
+  function ocrWorker(langs, logger) {
+    return loadTesseract().then(function () {
+      return global.Tesseract.createWorker(langs, 1, {
+        workerPath: ROOT + 'vendor/tesseract/worker.min.js',
+        corePath: ROOT + 'vendor/tesseract',
+        langPath: ROOT + 'vendor/tessdata',
+        workerBlobURL: false,
+        gzip: false,
+        logger: logger,
+        errorHandler: function (e) { if (global.FF_DEBUG) console.log('ocr error', e); }
+      });
+    });
+  }
+
+  function ocrCanvasFromPage(pdf, n, maxDim) {
+    return pdf.getPage(n).then(function (page) {
+      var b0 = page.getViewport({ scale: 1 });
+      var longest = Math.max(b0.width, b0.height) || 1;
+      var scale = Math.min(4, Math.max(1, maxDim / longest));
+      var vp = page.getViewport({ scale: scale });
+      var c = document.createElement('canvas');
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      var ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      return page.render({ canvasContext: ctx, viewport: vp, intent: 'print' }).promise.then(function () { return c; });
+    });
+  }
+
+  function ocrCanvasFromImage(file, maxDim) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        var longest = Math.max(img.naturalWidth, img.naturalHeight) || 1;
+        var scale = Math.min(2, Math.max(1, maxDim / longest));
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('تعذر قراءة الصورة / Could not read the image')); };
+      img.src = url;
+    });
+  }
+
+  // Runs OCR page by page, keeping only text in memory. Returns {promise, cancel}.
+  function ocrJob(file, o) {
+    o = o || {};
+    var langs = o.ocrLang || 'ara+eng';
+    var maxDim = o.ocrDim || 1800;
+    var isPdf = /\.pdf$/i.test(file.name);
+    var cancelled = false, worker = null, total = 0, done = 0, started = Date.now(), lastPage = Date.now();
+    var collected = [];
+    var settle = {};
+    var p = new Promise(function (res, rej) { settle.res = res; settle.rej = rej; });
+
+    function logger(m) {
+      if (cancelled || !total || !o.onProgress) return;
+      var frac = (m && typeof m.progress === 'number') ? m.progress : 0;
+      o.onProgress(Math.min(1, (done + Math.min(1, frac)) / total));
+    }
+    function stop() {
+      cancelled = true;
+      var w = worker; worker = null;
+      if (w) { try { w.terminate(); } catch (e) {} }
+    }
+    function check() { if (cancelled) throw new Error(MSG_CANCEL); }
+
+    var run = Promise.resolve().then(function () {
+      check();
+      return ocrWorker(langs, logger);
+    }).then(function (w) {
+      worker = w;
+      check();
+      if (!isPdf) {
+        total = 1;
+        return ocrCanvasFromImage(file, maxDim).then(function (c) {
+          return w.recognize(c).then(function (r) { c.width = 0; c.height = 0; return [r.data.text || '']; });
+        });
+      }
+      return openPdf(file).then(function (pdf) {
+        total = pdf.numPages;
+        if (o.onProgress) o.onProgress(0);
+        var chain = Promise.resolve();
+        for (var n = 1; n <= pdf.numPages; n++) (function (n) {
+          chain = chain.then(function () {
+            check();
+            return ocrCanvasFromPage(pdf, n, maxDim).then(function (c) {
+              return w.recognize(c).then(function (r) {
+                c.width = 0; c.height = 0;
+                done = n;
+                var t = (r.data.text || '').replace(/\f/g, '\n').trim();
+                collected.push(t);
+                var now = Date.now(), per = now - lastPage;
+                lastPage = now;
+                if (o.onPage) o.onPage(n, t, pdf.numPages, per);
+                if (o.onProgress) o.onProgress(n / pdf.numPages);
+              });
+            });
+          });
+        })(n);
+        return chain.then(function () { return collected; });
+      });
+    });
+
+    run.then(function (out) {
+      if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+      if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
+      settle.res({ pages: out, partial: false });
+    }, function (e) {
+      if (worker) { try { worker.terminate(); } catch (x) {} worker = null; }
+      if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
+      settle.rej(e);
+    });
+
+    return {
+      promise: p,
+      cancel: function () {
+        if (cancelled) return;
+        stop();
+        if (collected.length) settle.res({ pages: collected, partial: true });
+        else settle.rej(new Error(MSG_CANCEL));
+      }
+    };
+  }
+
+  function ocrText(file, o) {
+    var j = ocrJob(file, o);
+    if (o && o.onJob) o.onJob(j);
+    return j.promise.then(function (r) {
+      var txt = r.pages.map(function (t) { return t.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); }).filter(Boolean).join('\n\n');
+      if (!txt) throw new Error(MSG_OCR_EMPTY);
+      return { blob: textBlob('\uFEFF' + txt), name: base(file.name) + '.ocr.txt', note: r.partial ? 'ocr-partial' : '' };
+    });
+  }
+
+  function ocrWord(file, o) {
+    var j = ocrJob(file, o);
+    if (o && o.onJob) o.onJob(j);
+    return j.promise.then(function (r) {
+      var paras = [];
+      r.pages.forEach(function (t) {
+        var lines = t.split('\n').map(function (l) { return l.replace(/\s+$/, ''); }).filter(function (l) { return l.trim(); });
+        lines.forEach(function (l) {
+          paras.push({ text: l, rtl: isRTLText(l) });
+        });
+        if (paras.length) paras[paras.length - 1].pageEnd = true;
+      });
+      if (!paras.length) throw new Error(MSG_OCR_EMPTY);
+      return buildDocx(paras).then(function (b) { return { blob: b, name: base(file.name) + '.ocr.docx', note: r.partial ? 'ocr-partial' : '' }; });
+    });
+  }
+
   /* ---------- registry ---------- */
   // key: input extension -> [{to, label, fn}]. Only conversions listed here appear in the UI.
   var R = {};
@@ -773,6 +999,8 @@
 
   add('pdf', 'txt', 'TXT', pdfToText);
   add('pdf', 'docx', 'Word', pdfToWord);
+  add('pdf', 'ocr-txt', 'TXT (OCR)', ocrText);
+  add('pdf', 'ocr-docx', 'Word (OCR)', ocrWord);
   add('pdf', 'png', 'PNG', pdfToImages('png'));
   add('pdf', 'jpg', 'JPG', pdfToImages('jpg'));
 
@@ -788,6 +1016,11 @@
       if (to === 'svg' && from === 'svg') return;
       add(from, to, to.toUpperCase(), imageTo(to));
     });
+  });
+
+  ['png', 'jpg', 'webp', 'bmp'].forEach(function (e) {
+    add(e, 'ocr-txt', 'TXT (OCR)', ocrText);
+    add(e, 'ocr-docx', 'Word (OCR)', ocrWord);
   });
 
   ['txt', 'md', 'html', 'json', 'csv'].forEach(function (from) {
@@ -815,6 +1048,6 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    _internal: { pdfParagraphs: pdfParagraphs, parseCsv: parseCsv }
+    _internal: { checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx }
   };
 })(window);

@@ -108,18 +108,33 @@
       if (it.state === 'working') {
         r.appendChild(el('span', 'st run', T('working')));
         var bar = el('div', 'bar2'); var i = el('i'); i.style.width = Math.round(it.progress * 100) + '%'; bar.appendChild(i); r.appendChild(bar);
+        if (it.info) r.appendChild(el('span', 'note ocrinfo', it.info));
+        if (it.job && /^ocr/.test(it.to)) {
+          var cb = el('button', 'btn small', T('ocrCancel')); cb.type = 'button';
+          cb.onclick = function () { cb.disabled = true; cb.textContent = '…'; it.job.cancel(); };
+          r.appendChild(cb);
+        }
+      } else if (it.state === 'cancelled') {
+        r.appendChild(el('span', 'note', T('cancelled')));
       } else if (it.state === 'done') {
         r.appendChild(el('span', 'st ok', '✓ ' + T('done')));
         var rm = el('span', 'fmeta'); rm.appendChild(el('bdi', 'rn', it.result.name)); rm.appendChild(document.createTextNode(' · ')); rm.appendChild(el('bdi', 'sz', fmtSize(it.result.blob.size))); r.appendChild(rm);
         var a = el('a', 'btn small primary', T('download')); a.href = it.url; a.download = it.result.name; r.appendChild(a);
         if (it.result.note) {
-          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : null;
+          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : null;
           if (key) r.appendChild(el('span', 'note', T(key)));
         }
         if (it.result.blob.size > it.file.size * 1.05 && /^(png|jpg|webp|bmp|svg)$/.test(FF.norm(FF.ext(it.file.name))) && FF.norm(FF.ext(it.file.name)) === it.to) r.appendChild(el('span', 'note', T('n_bigger')));
       } else if (it.state === 'error') {
         r.appendChild(el('span', 'st bad', '✕ ' + T('failed')));
         r.appendChild(el('span', 'note', it.error));
+        if (it.errorCode === 'IMAGE_PDF') {
+          [['ocr-docx', T('ocrToWord')], ['ocr-txt', T('ocrToTxt')]].forEach(function (p) {
+            var ob = el('button', 'btn small primary', p[1]); ob.type = 'button';
+            ob.onclick = function () { it.to = p[0]; run(it); };
+            r.appendChild(ob);
+          });
+        }
       }
       li.appendChild(r);
     }
@@ -131,6 +146,15 @@
       quality: +$('#quality').value,
       maxDim: +$('#maxdim').value,
       pdfScale: +$('#pdfscale').value,
+      ocrDim: 1800,
+      onJob: function (j) { it.job = j; if (it.state === 'working') renderAll(); },
+      onPage: function (n, txt, total, perPage) {
+        if (n > 1) { it.perSum = (it.perSum || 0) + perPage; it.perCount = (it.perCount || 0) + 1; }
+        var avg = it.perCount ? it.perSum / it.perCount : perPage;
+        var left = Math.max(0, total - n) * avg / 1000;
+        it.info = T('ocrPage') + ' ' + n + '/' + total + ' · ' + (avg / 1000).toFixed(1) + 's' + (left > 30 ? ' · ' + T('ocrLeft') + ' ' + Math.round(left / 60) + ' ' + T('min') : '');
+        updateInfo(it);
+      },
       onProgress: function (p) { it.progress = p; updateProgress(it); }
     };
   }
@@ -138,16 +162,23 @@
     var li = document.querySelector('li[data-id="' + it.id + '"] .bar2 i');
     if (li) li.style.width = Math.round(it.progress * 100) + '%';
   }
+  function updateInfo(it) {
+    var n = document.querySelector('li[data-id="' + it.id + '"] .ocrinfo');
+    if (n) n.textContent = it.info;
+  }
 
   function run(it) {
     if (!it.to || it.state === 'working') return Promise.resolve();
     if (it.url) { URL.revokeObjectURL(it.url); it.url = null; }
-    it.state = 'working'; it.progress = 0; it.error = ''; renderAll();
+    it.state = 'working'; it.progress = 0; it.error = ''; it.errorCode = ''; it.info = /^ocr/.test(it.to) ? T('ocrLoading') : ''; it.job = null; it.cancelled = false; it.perSum = 0; it.perCount = 0; renderAll();
     return FF.convert(it.file, it.to, opts(it)).then(function (r) {
       it.result = r; it.url = URL.createObjectURL(r.blob); it.state = 'done';
     }).catch(function (e) {
-      it.state = 'error'; it.error = (e && e.message) || String(e);
-    }).then(renderAll);
+      var msg = (e && e.message) || String(e);
+      it.errorCode = (e && e.code) || '';
+      if (/تم إلغاء OCR|OCR was cancelled/.test(msg)) { it.state = 'cancelled'; }
+      else { it.state = 'error'; it.error = msg; }
+    }).then(function () { it.job = null; renderAll(); });
   }
 
   $('#convertAll').onclick = function () {
