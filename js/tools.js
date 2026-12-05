@@ -4,7 +4,7 @@
   function curLang() { return document.documentElement.lang === 'en' ? 'en' : 'ar'; }
   function t(k) { var d = T[curLang()] || T.ar || {}; return d[k] != null ? d[k] : (T.ar && T.ar[k]) || k; }
 
-  var state = { img2pdf: [], merge: [], split: [], compress: [] };
+  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [] };
   var current = 'img2pdf';
   var input = document.getElementById('toolFile');
   var root = document.getElementById('pdfTools');
@@ -52,7 +52,7 @@
       var good = tool === 'img2pdf' ? isImg(f) : isPdf(f);
       (good ? ok : bad).push(f);
     });
-    if (tool === 'split' || tool === 'compress' || tool === 'organize') state[tool] = ok.slice(0, 1);
+    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark') state[tool] = ok.slice(0, 1);
     else state[tool] = state[tool].concat(ok);
     render(tool);
     if (tool === 'organize') {
@@ -198,6 +198,31 @@
           items: org.items.map(function (it) { return { src: it.src, rot: it.rot || 0 }; }),
           onProgress: p
         });
+      } else if (tool === 'protect') {
+        var ppw = (document.getElementById('tProtPw').value || '').trim();
+        if (!ppw) { btn.disabled = false; note(tool, t('t_needpw'), 'bad'); return; }
+        job = FF.tools.protectPdf(files[0], { password: ppw, onProgress: p });
+      } else if (tool === 'unlock') {
+        var upw = document.getElementById('tUnlockPw').value || '';
+        if (!upw) { btn.disabled = false; note(tool, t('t_needpw'), 'bad'); return; }
+        job = FF.tools.unlockPdf(files[0], { password: upw, onProgress: p });
+      } else if (tool === 'numbers') {
+        job = FF.tools.addPageNumbers(files[0], {
+          position: document.getElementById('tNumPos').value,
+          style: document.getElementById('tNumStyle').value,
+          start: +document.getElementById('tNumStart').value || 1,
+          arabicDigits: document.getElementById('tNumAr').checked,
+          onProgress: p
+        });
+      } else if (tool === 'watermark') {
+        var wt = (document.getElementById('tWmText').value || '').trim();
+        if (!wt) { btn.disabled = false; note(tool, t('t_needtext'), 'bad'); return; }
+        job = FF.tools.addWatermark(files[0], {
+          text: wt,
+          opacity: (+document.getElementById('tWmOpacity').value || 18) / 100,
+          size: +document.getElementById('tWmSize').value || 48,
+          onProgress: p
+        });
       } else {
         job = FF.tools.compressPdf(files[0], {
           quality: +document.getElementById('tPdfQ').value,
@@ -222,6 +247,22 @@
           warn.className = 'sizes';
           warn.textContent = t('n_pdf_raster');
           extra.appendChild(warn);
+        } else if (r.note === 'pdf-locked') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = t('n_pdf_locked');
+        } else if (r.note === 'pdf-unlocked') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = t('n_pdf_unlocked');
+        } else if (r.note === 'pdf-numbers') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_numbers');
+        } else if (r.note === 'pdf-watermark') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_watermark');
         } else if (r.note === 'enc-raster' || r.enc) {
           extra = document.createElement('div');
           extra.className = 'sizes';
@@ -246,7 +287,7 @@
   }
 
   /* sliders */
-  [['tImgQ', 'tImgQOut'], ['tPdfQ', 'tPdfQOut']].forEach(function (pair) {
+  [['tImgQ', 'tImgQOut'], ['tPdfQ', 'tPdfQOut'], ['tWmOpacity', 'tWmOpacityOut'], ['tWmSize', 'tWmSizeOut']].forEach(function (pair) {
     var a = document.getElementById(pair[0]), b = document.getElementById(pair[1]);
     if (a && b) a.addEventListener('input', function () { b.textContent = a.value; });
   });
@@ -401,10 +442,10 @@
     orgCount();
   }
 
-  ['img2pdf', 'merge', 'split', 'compress'].forEach(render);
+  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark'].forEach(render);
 
   var lb = document.getElementById('langBtn');
   if (lb) lb.addEventListener('click', function () {
-    setTimeout(function () { ['img2pdf', 'merge', 'split', 'compress'].forEach(render); }, 0);
+    setTimeout(function () { ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark'].forEach(render); }, 0);
   });
 })();
