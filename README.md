@@ -166,3 +166,20 @@ Measured with the CPU throttled 6x and the network at 400 kbps with 400 ms laten
 A bulk run of 418 conversions (185 different input-to-target combinations over 40 real files, three rounds of the same 20 files back to back, three batches of 12 images at once, 20 files converted in parallel, and the malformed-input cases) finished with no unexpected failure. The only refusals were the correct ones: scanned PDFs asked for OCR instead of pretending to extract text, and an HTML file with no table refused to become a CSV. The same file converted three times gave a byte-identical result every time. Median conversion was 176 ms; OCR of a dense scan is the slowest case, a few seconds per page.
 
 The first load is the slowest part, and most of those 9.7 seconds is the 400 ms latency multiplied by 14 requests. The libraries are loaded lazily, so opening the page does not pull the PDF renderer, the spreadsheet reader or the OCR engine; each comes down the first time a conversion needs it.
+
+## Keywords
+
+file converter online · PDF to Word · Word to PDF · Excel to CSV and JSON · PDF merge, split, compress, password, watermark, page numbers · OCR for Arabic and English · image converter (PNG, JPG, WEBP, BMP, TIFF, SVG) · no-upload file converter · offline file converter · محول ملفات · تحويل PDF إلى وورد
+
+## More projects by the same developer
+
+Everything here is free, runs in the browser or on your own machine, and is built by [josam999](https://github.com/josam999).
+
+| Project | What it does | Try it |
+| --- | --- | --- |
+| **FrameForge** | Type a script, get a finished short video. One Go binary, runs on a phone in Termux. | [repo](https://github.com/josam999/frameforge) |
+| **CVForge** | Free ATS-friendly CV builder: 24 templates, ATS score, job-ad keyword match, Word and PDF. | [live](https://josam999.github.io/cvforge/) |
+| **FileForge** | Converts files inside the browser: PDF, Word, Excel, images, OCR, PDF tools. Nothing is uploaded. | [live](https://josam999.github.io/fileforge/) |
+| **EngForge** | English course from zero to C2 for Arabic speakers, offline in the browser. | [live](https://josam999.github.io/EngForge/) |
+| **FrenForge** | French course from zero to C2 for Arabic speakers, with recorded audio. | [live](https://josam999.github.io/FrenForge/) |
+| **DownloadForge** | Paste a video link, get the file in any quality or audio only, with the real size of every option. | [live](https://josam999.github.io/DownloadForge/) |
