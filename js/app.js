@@ -235,3 +235,38 @@ if ('serviceWorker' in navigator) {
     location.reload();
   });
 }
+
+/* Add to home screen: use the browser's install prompt when it offers one,
+   otherwise show short instructions. */
+(function () {
+  var btn = document.getElementById('instBtn');
+  var box = document.getElementById('instBox');
+  if (!btn || !box) return;
+  var deferred = null;
+  var standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  var okBtn = document.getElementById('instOk');
+  if (okBtn) okBtn.onclick = function () { box.hidden = true; };
+  box.addEventListener('click', function (e) { if (e.target === box) box.hidden = true; });
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferred = e;
+    if (!standalone) btn.style.display = 'inline-flex';
+  });
+  window.addEventListener('appinstalled', function () {
+    btn.style.display = 'none';
+    box.hidden = true;
+    deferred = null;
+  });
+  btn.addEventListener('click', function () {
+    if (deferred) {
+      var p = deferred;
+      deferred = null;
+      try { Promise.resolve(p.prompt()).catch(function () { box.hidden = false; }); }
+      catch (err) { box.hidden = false; }
+      p.userChoice.then(function (r) { if (r && r.outcome === 'accepted') btn.style.display = 'none'; }).catch(function () {});
+      return;
+    }
+    box.hidden = false;
+  });
+  if (!standalone) btn.style.display = 'inline-flex';
+})();
