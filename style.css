@@ -135,3 +135,11 @@ input[type=range]{accent-color:var(--p)}
 .helpwrap li{margin:4px 0}
 .helpwrap .lim{color:var(--warn)}
 .helpen{direction:ltr;text-align:left;margin-top:44px;border-top:1px solid var(--line);padding-top:8px}
+
+/* add to home screen */
+.instbox{position:fixed;inset:0;background:rgba(15,17,40,.55);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
+.instbox[hidden]{display:none}
+.instcard{background:#fff;color:#1e1b3a;border-radius:14px;max-width:420px;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.35);text-align:start}
+.instcard b{font-size:1.05rem}
+.instcard p{font-size:.95rem;color:#3f3d56;margin:8px 0}
+.instcard .btn{margin-top:6px}
