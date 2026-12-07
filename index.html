@@ -298,7 +298,16 @@
   </section>
 </main>
 
-<footer class="foot"><div class="wrap"><span data-i18n="foot"></span></div></footer>
+<footer class="foot"><div class="wrap"><span data-i18n="foot"></span> <button id="instBtn" class="btn small" type="button" data-i18n="installBtn" style="display:none;margin-inline-start:10px"></button></div></footer>
+
+<div id="instBox" class="instbox" hidden>
+  <div class="instcard" role="dialog" aria-modal="true" aria-labelledby="instTitle">
+    <b id="instTitle" data-i18n="installTitle"></b>
+    <p data-i18n="installAndroid"></p>
+    <p data-i18n="installIos"></p>
+    <button class="btn" type="button" id="instOk" data-i18n="installOk"></button>
+  </div>
+</div>
 
 <script src="js/converters.js"></script>
 <script src="js/i18n.js"></script>
