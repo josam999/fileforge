@@ -2495,7 +2495,11 @@
   function badRange(max) { return codedError(MSG_BADRANGE.replace(/NUM/g, String(max)), 'BAD_RANGE'); }
 
   function parseRanges(str, max) {
-    var out = [], parts = String(str || '').split(/[,،\s]+/).filter(Boolean);
+    /* "1 - 3" is how people type a range, and the space split used to cut it into
+       "1", "-", "3" before the range pattern below could see it, so a typed range
+       with spaces came back as a bad-range error. Close the spaces first. */
+    var norm = String(str || '').replace(/(\d)[\s\u00a0]*[-\u2013][\s\u00a0]*(\d)/g, '$1-$2');
+    var out = [], parts = norm.split(/[,،\s]+/).filter(Boolean);
     if (!parts.length) throw codedError(MSG_BADRANGE.replace('NUM', max), 'BAD_RANGE');
     parts.forEach(function (part) {
       var m = /^(\d+)\s*[-–]\s*(\d+)$/.exec(part);
