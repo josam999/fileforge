@@ -2495,6 +2495,10 @@
   function badRange(max) { return codedError(MSG_BADRANGE.replace(/NUM/g, String(max)), 'BAD_RANGE'); }
 
   function parseRanges(str, max) {
+    /* an Arabic keyboard types ٠١٢٣٤٥٦٧٨٩, and every other number field in this
+       file already goes through normDigits first; the page range did not, so
+       "١-٣" came back as an invalid range */
+    str = normDigits(String(str == null ? '' : str));
     /* "1 - 3" is how people type a range, and the space split used to cut it into
        "1", "-", "3" before the range pattern below could see it, so a typed range
        with spaces came back as a bad-range error. Close the spaces first. */
