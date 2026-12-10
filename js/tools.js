@@ -238,20 +238,23 @@
       job.then(function (r) {
         var extra = null;
         if (tool === 'compress') {
+          var noGain = r.note === 'pdf-no-gain';
           var diff = r.after - r.before;
           var pct = Math.round(Math.abs(diff) / r.before * 100);
           extra = document.createElement('div');
-          extra.className = diff <= 0 ? 'ok' : 'bad';
+          extra.className = (diff <= 0 && !noGain) ? 'ok' : 'bad';
           extra.textContent = t('t_before') + ' ' + fmt(r.before) + ' \u00b7 ' +
             t('t_after') + ' ' + fmt(r.after) + ' \u00b7 ' +
-            (diff <= 0 ? t('t_shrank') : t('t_grew')) + ' ';
-          var pc = document.createElement('span');
-          pc.setAttribute('dir', 'ltr');
-          pc.textContent = pct + '%';
-          extra.appendChild(pc);
+            (noGain ? t('t_nogain') : (diff <= 0 ? t('t_shrank') : t('t_grew'))) + ' ';
+          if (!noGain) {
+            var pc = document.createElement('span');
+            pc.setAttribute('dir', 'ltr');
+            pc.textContent = pct + '%';
+            extra.appendChild(pc);
+          }
           var warn = document.createElement('div');
           warn.className = 'sizes';
-          warn.textContent = t('n_pdf_raster');
+          warn.textContent = t(noGain ? 'n_pdf_nogain' : 'n_pdf_raster');
           extra.appendChild(warn);
         } else if (r.note === 'pdf-locked') {
           extra = document.createElement('div');

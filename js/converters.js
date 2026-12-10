@@ -3004,6 +3004,12 @@
     o = o || {};
     return rasterPages(file, { quality: o.quality || 70, maxDim: o.maxDim || 1600, onProgress: o.onProgress }).then(function (pages) {
       var blob = buildPdfFromJpegs(pages);
+      /* Rasterising a short text PDF can come out bigger than the source and lose
+         its text layer. Handing that back is a worse file than the one that went
+         in, so return the original untouched and say so. */
+      if (blob.size >= file.size) {
+        return { blob: file, name: file.name, note: 'pdf-no-gain', before: file.size, after: file.size, pages: pages.length };
+      }
       return { blob: blob, name: base(file.name) + '-compressed.pdf', note: 'pdf-raster', before: file.size, after: blob.size, pages: pages.length };
     });
   }
