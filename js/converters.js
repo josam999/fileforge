@@ -1565,13 +1565,26 @@
   }
 
   /* ---------- Text family ---------- */
+  function countDelims(line, d) {
+    var n = 0, q = false;
+    for (var i = 0; i < line.length; i++) {
+      var ch = line[i];
+      if (ch === '"') { if (q && line[i + 1] === '"') i++; else q = !q; }
+      else if (!q && ch === d) n++;
+    }
+    return n;
+  }
   function parseCsv(text) {
     text = text.replace(/^\uFEFF/, '');
-    // detect delimiter from first line
-    var first = text.split(/\r?\n/)[0] || '';
+    /* the delimiter is counted on the first line that has anything on it, and
+       only outside quotes: a header like "Name, Full";Age is a semicolon file,
+       and counting the comma inside the quotes used to turn the whole table
+       into a single column */
+    var lines = text.split(/\r?\n/), first = '';
+    for (var li = 0; li < lines.length && li < 5; li++) { if (lines[li].trim() !== '') { first = lines[li]; break; } }
     var delim = ',';
     var best = 0;
-    [',', ';', '\t'].forEach(function (d) { var n = first.split(d).length; if (n > best) { best = n; delim = d; } });
+    [',', ';', '\t'].forEach(function (d) { var n = countDelims(first, d); if (n > best) { best = n; delim = d; } });
     var rows = [], row = [], cell = '', q = false;
     for (var i = 0; i < text.length; i++) {
       var ch = text[i];
