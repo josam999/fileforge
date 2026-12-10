@@ -2489,6 +2489,9 @@
       if (m) {
         var a = +m[1], b = +m[2];
         if (a > b) { var t = a; a = b; b = t; }
+        // A range that starts at 0 would ask pdf-lib for page index -1, and the failure
+        // surfaced as "not a valid PDF", which blames the user's file for a typed range.
+        if (a < 1) throw badRange(max);
         if (a > max) throw badRange(max);
         if (b > max) b = max;
         for (var i = a; i <= b; i++) out.push(i);
