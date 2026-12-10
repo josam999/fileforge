@@ -176,10 +176,34 @@
     if (n) n.textContent = it.info;
   }
 
+  /* The OCR line says the engine is loading "the first time only", so it may only be
+     shown while the engine really still has to be fetched. After one run the worker, the
+     core and the traineddata are in the cache, so a warm run makes no network request at
+     all and the line would claim work the app is not doing. ocrWarm stays null until the
+     cache has been read, and an unknown answer shows the line rather than hiding it. */
+  var ocrWarm = null;
+  function cachedAsset(rel) {
+    if (typeof caches === 'undefined' || !caches.match) return Promise.resolve(false);
+    var u;
+    try { u = new URL(rel, document.baseURI).href; } catch (e) { return Promise.resolve(false); }
+    return caches.match(u, { ignoreSearch: true }).then(function (r) { return !!r; }, function () { return false; });
+  }
+  function ocrEngineWarm() {
+    return Promise.all([
+      cachedAsset('vendor/tesseract/worker.min.js'),
+      cachedAsset('vendor/tesseract/tesseract-core-simd-lstm.wasm.js').then(function (a) {
+        return a || cachedAsset('vendor/tesseract/tesseract-core-lstm.wasm.js');
+      }),
+      cachedAsset('vendor/tessdata/ara.traineddata'),
+      cachedAsset('vendor/tessdata/eng.traineddata')
+    ]).then(function (r) { return r.every(Boolean); }, function () { return false; });
+  }
+  function checkOcrWarm() { ocrEngineWarm().then(function (w) { ocrWarm = w; }); }
+
   function run(it) {
     if (!it.to || it.state === 'working') return Promise.resolve();
     if (it.url) { URL.revokeObjectURL(it.url); it.url = null; }
-    it.state = 'working'; it.progress = 0; it.error = ''; it.errorCode = ''; it.info = /^ocr/.test(it.to) ? T('ocrLoading') : ''; it.job = null; it.cancelled = false; it.perSum = 0; it.perCount = 0; renderAll();
+    it.state = 'working'; it.progress = 0; it.error = ''; it.errorCode = ''; it.info = /^ocr/.test(it.to) ? (ocrWarm === true ? '' : T('ocrLoading')) : ''; it.job = null; it.cancelled = false; it.perSum = 0; it.perCount = 0; renderAll();
     return FF.convert(it.file, it.to, opts(it)).then(function (r) {
       it.result = r; it.url = URL.createObjectURL(r.blob); it.state = 'done';
     }).catch(function (e) {
@@ -187,7 +211,11 @@
       it.errorCode = (e && e.code) || '';
       if (/تم إلغاء OCR|OCR was cancelled/.test(msg)) { it.state = 'cancelled'; }
       else { it.state = 'error'; it.error = msg; }
-    }).then(function () { it.job = null; renderAll(); });
+    }).then(function () {
+      it.job = null;
+      if (/^ocr/.test(it.to) && it.state === 'done') ocrWarm = true;
+      renderAll();
+    });
   }
 
   $('#convertAll').onclick = function () {
@@ -220,6 +248,7 @@
   $('#quality').oninput = function () { $('#qualityOut').textContent = this.value; };
   $('#langBtn').onclick = function () { lang = lang === 'ar' ? 'en' : 'ar'; localStorage.setItem('ff-lang', lang); applyLang(); };
   applyLang();
+  checkOcrWarm();
 })();
 
 /* Service worker: offline app shell. A new build takes over as soon as it is online. */
