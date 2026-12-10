@@ -2906,6 +2906,12 @@
           try {
             if (t === 'text') {
               var txt = String(v == null ? '' : v);
+              // The form posts every field it shows, so an untouched box arrives as an empty
+              // value. Writing it back changed nothing but still counted as a filled field,
+              // and a form where only Arabic was typed said "0 fields filled".
+              var cur = '';
+              try { cur = f.getText() || ''; } catch (e) {}
+              if (txt === cur) return;
               if (!txt) { f.setText(''); applied++; return; }
               if (isAsciiText(txt)) { f.setText(txt); applied++; }
               else {
@@ -2915,7 +2921,10 @@
                 pending.push({ field: f, text: txt, rect: rc, widget: w0 });
               }
             } else if (t === 'check') {
-              if (v) f.check(); else f.uncheck();
+              var on = !!v, was = false;
+              try { was = f.isChecked(); } catch (e) {}
+              if (on === was) return;
+              if (on) f.check(); else f.uncheck();
               applied++;
             } else if (t === 'radio') {
               if (v) { f.select(String(v)); applied++; }
@@ -2961,7 +2970,7 @@
           return {
             blob: blob, name: base(file.name) + '-filled.pdf',
             note: drawn.length ? 'pdf-filled-drawn' : 'pdf-filled',
-            filled: applied, drawn: drawn, failed: failed,
+            filled: applied + drawn.length, drawn: drawn, failed: failed,
             after: blob.size, before: file.size, flattened: flattened
           };
         });
