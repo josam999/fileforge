@@ -42,7 +42,7 @@
     </a>
     <a class="btn ghost small" href="about.html">عن الأدوات</a>
     <a class="btn ghost small" href="help.html" data-i18n="helpLink"></a>
-    <button id="langBtn" class="btn ghost small" type="button" aria-label="Language">English</button>
+    <button id="langBtn" class="btn ghost small" type="button" aria-label="Language: English">English</button>
   </div>
 </header>
 
@@ -55,7 +55,7 @@
     </ul>
   </section>
 
-  <section id="drop" class="drop" tabindex="0" role="button" aria-label="Select files">
+  <section id="drop" class="drop" tabindex="0" role="button">
     <svg viewBox="0 0 64 64" class="dropicon" aria-hidden="true"><path d="M32 44V16m0 0-10 10m10-10 10 10M14 44v6a4 4 0 0 0 4 4h28a4 4 0 0 0 4-4v-6" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <strong data-i18n="drop1"></strong>
     <span data-i18n="drop2"></span>
@@ -93,7 +93,7 @@
   <section class="card ptools" id="pdfTools">
     <h2 data-i18n="t_title"></h2>
     <p class="muted" data-i18n="t_sub"></p>
-    <div class="tabs" role="tablist">
+    <div class="tabs" role="group" aria-label="PDF tools">
       <button class="tab on" type="button" data-tool="img2pdf" data-i18n="t_img2pdf"></button>
       <button class="tab" type="button" data-tool="merge" data-i18n="t_merge"></button>
       <button class="tab" type="button" data-tool="split" data-i18n="t_split"></button>

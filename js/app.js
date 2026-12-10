@@ -10,6 +10,7 @@
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     document.querySelectorAll('[data-i18n]').forEach(function (e) { e.textContent = T(e.getAttribute('data-i18n')); });
     $('#langBtn').textContent = lang === 'ar' ? 'English' : 'العربية';
+    $('#langBtn').setAttribute('aria-label', lang === 'ar' ? 'Language: English' : 'اللغة: العربية');
     document.title = lang === 'ar' ? 'FileForge | محول الملفات داخل المتصفح' : 'FileForge | In-browser file converter';
     renderMatrix(); renderAll();
   }
