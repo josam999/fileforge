@@ -2622,6 +2622,7 @@
   var MSG_WRONGPW = 'كلمة السر غير صحيحة. لا يمكن فتح الملف بدون الكلمة الصحيحة، وهذا التطبيق لا يحاول تخمينها. / Wrong password. The file cannot be opened without the right one, and this app does not try to guess it.';
   var MSG_ALREADY_OPEN = 'هذا الملف غير محمي بكلمة سر أصلًا. / This file is not password protected.';
   var MSG_NEEDPW = 'اكتب كلمة سر أولًا. / Type a password first.';
+  var MSG_PW_FIRST = 'هذا الملف محمي بكلمة سر بالفعل، ولا يمكن تشفيره مرة ثانية قبل فك حمايته. استخدم أداة «إزالة كلمة السر» واكتب كلمته، ثم احمِ النسخة الناتجة من جديد. / This file is already password protected and cannot be encrypted again until it is unlocked. Use "Remove password", type its password, then lock the copy that comes out.';
 
   function protectPdf(file, o) {
     o = o || {};
@@ -2631,7 +2632,13 @@
       var bytes = new Uint8Array(r[1]);
       // An already encrypted file is decrypted first, otherwise the new encryption wraps
       // streams that are still encrypted with the old key and the result is unreadable.
-      var pre = r[0].isEncrypted(bytes) ? r[0].unlock(bytes, '').then(function (u) { return u.bytes; }).catch(function () { return bytes; }) : Promise.resolve(bytes);
+      // A file that needs a real user password cannot be decrypted here, so it is refused
+      // instead of being wrapped: that output opened with the new password and every page
+      // was corrupt.
+      var pre = r[0].isEncrypted(bytes)
+        ? r[0].unlock(bytes, '').then(function (u) { return (u && u.wasEncrypted) ? u.bytes : bytes; })
+          .catch(function () { throw codedError(MSG_PW_FIRST, 'PDF_LOCKED'); })
+        : Promise.resolve(bytes);
       return pre.then(function (bytes2) { return r[0].protect(new Uint8Array(bytes2), {
         userPassword: pw,
         ownerPassword: String(o.ownerPassword || pw),
