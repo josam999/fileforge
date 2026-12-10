@@ -150,3 +150,6 @@ input[type=range]{accent-color:var(--p)}
   .logo{width:29px;height:29px}
   .bar .btn.small{padding:6px 8px;font-size:13px;white-space:nowrap}
 }
+
+/* keyboard users get a visible ring; touch and mouse clicks are unchanged */
+:focus-visible{outline:2px solid var(--p2);outline-offset:2px}
