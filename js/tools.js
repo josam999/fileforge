@@ -20,7 +20,10 @@
   function isImg(f) { return /^image\/(jpeg|png|webp)$/.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name); }
 
   /* tabs */
-  root.querySelectorAll('.tab').forEach(function (b) {
+  // Only the tool tabs carry data-tool. The two signature-mode buttons share the .tab
+  // class, and the panel switch read their missing data-tool as "no panel", which hid the
+  // whole PDF tools card the moment someone picked "draw" or "type".
+  root.querySelectorAll('.tab[data-tool]').forEach(function (b) {
     b.addEventListener('click', function () {
       current = b.getAttribute('data-tool');
       root.querySelectorAll('.tab').forEach(function (x) { x.classList.toggle('on', x === b); });
