@@ -158,6 +158,16 @@
     return li;
   }
 
+  /* Arabic counts: one and two have their own form, three to ten take the plural,
+     eleven and above take the singular again. The OCR estimate lands on all of them. */
+  function minsLeft(m) {
+    if (lang !== 'ar') return T('ocrLeft') + ' ' + m + ' ' + T('min');
+    if (m === 1) return T('ocrLeft') + ' دقيقة';
+    if (m === 2) return T('ocrLeft') + ' دقيقتين';
+    if (m <= 10) return T('ocrLeft') + ' ' + m + ' دقائق';
+    return T('ocrLeft') + ' ' + m + ' دقيقة';
+  }
+
   function opts(it) {
     return {
       quality: +$('#quality').value,
@@ -169,7 +179,7 @@
         if (n > 1) { it.perSum = (it.perSum || 0) + perPage; it.perCount = (it.perCount || 0) + 1; }
         var avg = it.perCount ? it.perSum / it.perCount : perPage;
         var left = Math.max(0, total - n) * avg / 1000;
-        it.info = T('ocrPage') + ' ' + n + '/' + total + ' · ' + (avg / 1000).toFixed(1) + 's' + (left > 30 ? ' · ' + T('ocrLeft') + ' ' + Math.round(left / 60) + ' ' + T('min') : '');
+        it.info = T('ocrPage') + ' ' + n + '/' + total + ' · ' + (avg / 1000).toFixed(1) + 's' + (left > 30 ? ' · ' + minsLeft(Math.round(left / 60)) : '');
         updateInfo(it);
       },
       onProgress: function (p) { it.progress = p; updateProgress(it); }
