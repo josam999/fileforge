@@ -4322,6 +4322,217 @@
     });
   }
 
+  /* ================= Batch 3: redaction, target-size compression, comparison ================= */
+  var MSG_REDACT_NONE = 'لم تحدد أي منطقة للحجب. اسحب على الصفحة لتحديد ما تريد حجبه. / No area marked. Drag on the page to mark what should be hidden.';
+  var MSG_TARGET_BAD = 'اكتب حجمًا مستهدفًا أكبر من صفر. / Type a target size above zero.';
+
+  /* Redaction is the one tool where "cover" is not good enough: a black box drawn
+     over a live text page leaves the words underneath, and any text extraction
+     pulls them straight back out. The marked pages are therefore drawn to an
+     image and the original page is dropped, so the hidden text is really gone. */
+  function redactPdf(file, o) {
+    o = o || {};
+    var boxes = (o.boxes || []).filter(function (b) {
+      return b && b.w > 0.002 && b.h > 0.002;
+    });
+    if (!boxes.length) return Promise.reject(codedError(MSG_REDACT_NONE, 'REDACT_NONE'));
+    var all = !!o.allPages;
+    var only = Math.max(1, Math.round(+o.page || 1));
+    var quality = Math.max(40, Math.min(95, +o.quality || 82));
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return Promise.all([pdfPagesReady(PDFLib, file), openPdf(file)]).then(function (d) {
+        var doc = d[0], pdf = d[1];
+        var n = doc.getPageCount();
+        var targets = {};
+        if (all) { for (var i = 1; i <= n; i++) targets[i] = 1; }
+        else targets[Math.min(n, only)] = 1;
+        return PDFLib.PDFDocument.create().then(function (out) {
+          var chain = Promise.resolve();
+          var redacted = 0;
+          for (var p = 1; p <= n; p++) (function (num) {
+            chain = chain.then(function () {
+              if (!targets[num]) {
+                /* Pages are copied from the source into the new document; asking
+                   the source to copy into itself fails across documents. */
+                return out.copyPages(doc, [num - 1]).then(function (pp) { out.addPage(pp[0]); });
+              }
+              return pdf.getPage(num).then(function (page) {
+                var v0 = page.getViewport({ scale: 1 });
+                var longest = Math.max(v0.width, v0.height) || 1;
+                var scale = Math.min(3, Math.max(1, 1800 / longest));
+                var vp = page.getViewport({ scale: scale });
+                var c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(vp.width));
+                c.height = Math.max(1, Math.round(vp.height));
+                var ctx = c.getContext('2d');
+                ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+                return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                  ctx.fillStyle = '#000';
+                  boxes.forEach(function (b) {
+                    var x = Math.max(0, b.x) * c.width;
+                    var y = Math.max(0, b.y) * c.height;
+                    var w = Math.min(1 - b.x, b.w) * c.width;
+                    var h = Math.min(1 - b.y, b.h) * c.height;
+                    ctx.fillRect(Math.round(x), Math.round(y), Math.ceil(w), Math.ceil(h));
+                  });
+                  return canvasBlob(c, 'image/jpeg', quality / 100).then(function (blob) {
+                    c.width = 0; c.height = 0;
+                    return blob.arrayBuffer().then(function (ab) {
+                      return out.embedJpg(new Uint8Array(ab)).then(function (img) {
+                        var pw = v0.width, ph = v0.height;
+                        var page2 = out.addPage([pw, ph]);
+                        page2.drawImage(img, { x: 0, y: 0, width: pw, height: ph });
+                        redacted++;
+                      });
+                    });
+                  });
+                });
+              });
+            });
+          })(p);
+          return chain.then(function () { return out.save(); }).then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-redacted.pdf', note: 'pdf-redacted', pages: n, redacted: redacted, boxes: boxes.length, after: blob.size, before: file.size };
+          });
+        });
+      });
+    }).catch(function (e) { throw (e && e.code) ? e : pdfLibFail(e); });
+  }
+
+  /* Compress to a size the user names, instead of a quality slider that has no
+     predictable result. Each attempt is a full render, so the number of passes
+     is capped: on a phone a long file cannot afford ten of them. */
+  function compressToSize(file, o) {
+    o = o || {};
+    var target = Math.round(+o.target || 0);
+    if (!(target > 0)) return Promise.reject(codedError(MSG_TARGET_BAD, 'TARGET_BAD'));
+    var steps = [];
+    [[1600, 70], [1400, 60], [1200, 50], [1000, 45], [900, 38], [800, 32], [700, 28], [600, 25]].forEach(function (s) {
+      steps.push({ maxDim: s[0], quality: s[1] });
+    });
+    var best = null, attempts = 0;
+    function attempt(i) {
+      if (i >= steps.length) return Promise.resolve(best);
+      var s = steps[i];
+      attempts++;
+      return rasterPages(file, { quality: s.quality, maxDim: s.maxDim, onProgress: o.onProgress }).then(function (pages) {
+        var blob = buildPdfFromJpegs(pages);
+        best = { blob: blob, maxDim: s.maxDim, quality: s.quality, pages: pages.length };
+        if (blob.size <= target) return best;
+        return attempt(i + 1);
+      });
+    }
+    return attempt(0).then(function (r) {
+      if (!r) throw codedError(MSG_BADPDF, 'PDF_INVALID');
+      var hit = r.blob.size <= target;
+      return {
+        blob: r.blob, name: base(file.name) + '-compressed.pdf', note: hit ? 'pdf-target' : 'pdf-target-miss',
+        before: file.size, after: r.blob.size, pages: r.pages, attempts: attempts, target: target, hit: hit
+      };
+    }).catch(function (e) { throw (e && e.code) ? e : pdfLibBad(e); });
+  }
+  function pdfLibBad(e) { return (e && e.message) ? e : codedError(MSG_BADPDF, 'PDF_INVALID'); }
+
+  /* Side-by-side page comparison: both documents are drawn at the same small
+     width and every pixel is compared, so a moved word or a changed number
+     shows up as a changed page even when the text is not extractable. */
+  function comparePdfs(fileA, fileB, o) {
+    o = o || {};
+    var width = Math.max(200, Math.min(1200, +o.width || 420));
+    var MAX_SHOTS = 40;
+    function render(doc, num, scale) {
+      return doc.getPage(num).then(function (page) {
+        var vp = page.getViewport({ scale: scale });
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(vp.width));
+        c.height = Math.max(1, Math.round(vp.height));
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+          return c;
+        });
+      });
+    }
+    function diff(a, b) {
+      var w = Math.min(a.width, b.width), h = Math.min(a.height, b.height);
+      if (!w || !h) return 1;
+      var ca = document.createElement('canvas'); ca.width = w; ca.height = h;
+      var cb = document.createElement('canvas'); cb.width = w; cb.height = h;
+      var xa = ca.getContext('2d'), xb = cb.getContext('2d');
+      xa.fillStyle = '#fff'; xa.fillRect(0, 0, w, h);
+      xb.fillStyle = '#fff'; xb.fillRect(0, 0, w, h);
+      xa.drawImage(a, 0, 0, w, h); xb.drawImage(b, 0, 0, w, h);
+      var da = xa.getImageData(0, 0, w, h).data, db = xb.getImageData(0, 0, w, h).data;
+      var changed = 0, total = w * h;
+      for (var i = 0; i < da.length; i += 4) {
+        if (Math.abs(da[i] - db[i]) > 16 || Math.abs(da[i + 1] - db[i + 1]) > 16 || Math.abs(da[i + 2] - db[i + 2]) > 16) changed++;
+      }
+      return changed / total;
+    }
+    return Promise.all([openPdf(fileA), openPdf(fileB)]).then(function (d) {
+      var A = d[0], B = d[1];
+      var n = Math.max(A.numPages, B.numPages);
+      var rows = [], chain = Promise.resolve(), changedPages = 0;
+      for (var p = 1; p <= n; p++) (function (num) {
+        chain = chain.then(function () {
+          var hasA = num <= A.numPages, hasB = num <= B.numPages;
+          return Promise.all([
+            hasA ? A.getPage(num).then(function (pg) { return width / pg.getViewport({ scale: 1 }).width; }) : Promise.resolve(1),
+            hasB ? B.getPage(num).then(function (pg) { return width / pg.getViewport({ scale: 1 }).width; }) : Promise.resolve(1)
+          ]).then(function (sc) {
+            return Promise.all([hasA ? render(A, num, sc[0]) : null, hasB ? render(B, num, sc[1]) : null]);
+          }).then(function (cs) {
+            var a = cs[0], b = cs[1];
+            var ratio;
+            if (!a || !b) ratio = 1;
+            else ratio = diff(a, b);
+            var changed = ratio > 0.001 || !a || !b;
+            if (changed) changedPages++;
+            var shotA = '', shotB = '';
+            if (changed && changedPages <= MAX_SHOTS) {
+              if (a) shotA = a.toDataURL('image/jpeg', 0.6);
+              if (b) shotB = b.toDataURL('image/jpeg', 0.6);
+            }
+            rows.push({ page: num, ratio: ratio, inA: hasA, inB: hasB, shotA: shotA, shotB: shotB });
+            if (a) { a.width = 0; a.height = 0; }
+            if (b) { b.width = 0; b.height = 0; }
+            if (o.onProgress) o.onProgress(num / n);
+          });
+        });
+      })(p);
+      return chain.then(function () {
+        var nameA = safeName(fileA.name, 'first'), nameB = safeName(fileB.name, 'second');
+        var html = '<!doctype html><html lang="en"><meta charset="utf-8">' +
+          '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+          '<title>' + esc('Compare: ' + nameA + ' / ' + nameB) + '</title>' +
+          '<style>body{font:15px/1.5 system-ui,sans-serif;margin:24px;color:#111827}' +
+          'h1{font-size:20px}table{border-collapse:collapse;width:100%;margin-top:16px}' +
+          'th,td{border-bottom:1px solid #e5e7eb;padding:8px;text-align:start;vertical-align:top;font-size:13px}' +
+          'th{background:#f9fafb}img{max-width:100%;display:block;border:1px solid #e5e7eb}' +
+          '.same{color:#047857}.diff{color:#b91c1c;font-weight:600}.pair{display:flex;gap:8px}' +
+          '.pair>div{flex:1;min-width:0}.cap{font-size:11px;color:#6b7280}</style>' +
+          '<h1>' + esc(nameA + '  vs  ' + nameB) + '</h1>' +
+          '<p>' + esc(A.numPages + ' page(s) in the first file, ' + B.numPages + ' in the second. ' +
+            changedPages + ' page(s) differ.') + '</p>' +
+          '<p style="color:#6b7280;font-size:13px">Every page was drawn at ' + width + ' px wide and compared pixel by pixel, ' +
+          'so a moved word or a changed number counts. Colours and antialiasing can also count as a change.</p>' +
+          '<table><thead><tr><th>Page</th><th>Change</th><th>First file</th><th>Second file</th></tr></thead><tbody>';
+        rows.forEach(function (r) {
+          html += '<tr><td>' + r.page + '</td><td class="' + (r.ratio > 0.001 || !r.inA || !r.inB ? 'diff' : 'same') + '">' +
+            (r.inA && r.inB ? (r.ratio * 100).toFixed(2) + '%' : (!r.inA ? 'only in the second file' : 'only in the first file')) +
+            '</td><td>' + (r.shotA ? '<img alt="" src="' + r.shotA + '">' : '') + '</td><td>' +
+            (r.shotB ? '<img alt="" src="' + r.shotB + '">' : '') + '</td></tr>';
+        });
+        html += '</tbody></table></html>';
+        return {
+          blob: textBlob(html, 'text/html'), name: 'compare-' + nameA + '-vs-' + nameB + '.html',
+          note: 'pdf-compare', pages: n, pagesA: A.numPages, pagesB: B.numPages, changed: changedPages
+        };
+      });
+    }).catch(function (e) { throw (e && e.code) ? e : pdfLibFail(e); });
+  }
+
   global.FF = {
     registry: R,
     norm: norm,
@@ -4339,7 +4550,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);

@@ -78,6 +78,8 @@ input[type=range]{accent-color:var(--p)}
 .ptools .tab.on{background:var(--indigo,#4338ca);border-color:var(--indigo,#4338ca);color:#fff}
 .ptools .moreh{font-size:14px;font-weight:600;color:#6b7280;margin:6px 0 0}
 .ptools .tabs.more{margin-bottom:16px}
+.redactlayer{position:absolute;inset:0;cursor:crosshair;touch-action:none}
+.redactlayer .rbox{position:absolute;background:rgba(0,0,0,.86);border:1px solid #fff;box-sizing:border-box}
 .bmlist{display:flex;flex-direction:column;gap:6px;max-height:300px;overflow:auto}
 .bmlist .bmrow{display:flex;gap:6px;align-items:center}
 .bmlist .bmrow input[type=text]{flex:1;min-width:0}

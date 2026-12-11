@@ -48,6 +48,9 @@ Five tools that work on PDFs directly, in a separate section of the page:
 | تقسيم حسب الفهرس / Split by bookmarks | One file per chapter, named after the bookmark, from each bookmark to the page before the next. |
 | صورة واحدة طويلة / One long image | All pages stacked into one JPG or PNG at a chosen width. Capped at about 12 megapixels so a phone keeps its memory. |
 | استخراج الصور / Extract images | Walks each page's XObject resources: JPEG passes through untouched, Flate images are inflated (with PNG and TIFF prediction handled) and re-encoded as PNG. Masked, JPEG 2000 and CCITT images are skipped and counted. |
+| حجب المحتوى / Redact | Marks areas on a page and really removes what is under them: the page is drawn at up to 1800 px, the areas are filled black, and the original page is dropped, so the text cannot be extracted again. Pages that are not marked are copied untouched. |
+| ضغط إلى حجم / Compress to a size | Type a target in MB; up to eight render passes walk from 1600 px / q70 down to 600 px / q25 and stop at the first result under the target. If none fits, it returns the smallest and says so. |
+| مقارنة ملفين / Compare two PDFs | Draws both documents at 420 px wide and compares every pixel, then writes a self-contained HTML report with the change percentage per page and both thumbnails for the changed pages. |
 
 Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
 
@@ -74,6 +77,8 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 - Bookmarks: saving rewrites the whole outline, so an existing outline can come back flat or slightly rearranged even though the order follows the list. Bookmark titles are file content and are sanitised before they become ZIP entry names.
 - One long image: drawn at screen resolution, so its text is not selectable; the pixel ceiling refuses a file that would not fit rather than crashing the tab.
 - Extract images: masked images, JPEG 2000 and CCITT are left out and counted. A PDF with no images says so instead of producing an empty file.
+- Redact: the honest cost is that a redacted page becomes an image, so the rest of that page's text is no longer selectable. It is stated in the UI and in help.html. Covering text with a box on a live page would leave the text extractable, which is why the page is redrawn instead.
+- Compare: the check is visual, so a font or background change counts as a change; the report embeds page pictures, so it should be kept somewhere private.
 - Help page: a separate help.html (linked from the header) explains every tool and its limits in Arabic and English, so the home page stays light for a weak phone.
 
 

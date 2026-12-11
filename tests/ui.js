@@ -8,6 +8,7 @@ const fs = require('fs');
   const errs = [];
   p.on('pageerror', e => errs.push('PAGEERR ' + e.message));
   p.on('console', m => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.setViewport({ width: 420, height: 900 });
   await p.goto('http://localhost:8123/index.html', { waitUntil: 'networkidle2' });
 
   const out = [];
@@ -83,6 +84,37 @@ const fs = require('fs');
 
   await runTool('longimg', 'longimg', ['ar-img.pdf']);
   await runTool('extract', 'extract', ['flate-pred.pdf']);
+
+  // redact: draw one box with real pointer events on the layer, then run
+  await p.evaluate(() => document.querySelector('.tab[data-tool="redact"]').click());
+  await pick('#toolFile', ['ar-img.pdf']);
+  await p.waitForFunction(() => { const i = document.querySelector('#redactPageImg'); return i && i.naturalWidth > 0; }, { timeout: 10000 });
+  await p.evaluate(() => document.querySelector('#redactStage').scrollIntoView({ block: 'center' }));
+  const box = await p.evaluate(() => { const r = document.querySelector('#redactLayer').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  await p.mouse.move(box.x + box.w * 0.1, box.y + box.h * 0.05);
+  await p.mouse.down();
+  await p.mouse.move(box.x + box.w * 0.6, box.y + box.h * 0.15, { steps: 5 });
+  await p.mouse.up();
+  const marked = await p.evaluate(() => document.querySelectorAll('#redactLayer .rbox').length);
+  const rectDbg = box;
+  await click('#redactRun');
+  out.push({ tool: 'redact', marked, rect: rectDbg, ...(await waitResult('redact')) });
+
+  // compare: pick the second file, then run
+  await p.evaluate(() => document.querySelector('.tab[data-tool="compare"]').click());
+  await pick('#toolFile', ['bookmarks.pdf']);
+  await pick('#toolFile2', ['ar-img.pdf']);
+  await click('[data-run="compare"]');
+  out.push({ tool: 'compare', ...(await waitResult('compare')) });
+
+  // compress with a target size
+  await p.evaluate(() => {
+    document.querySelector('.tab[data-tool="compress"]').click();
+    document.querySelector('#tPdfTarget').value = '0.05';
+  });
+  await pick('#toolFile', ['ar-img.pdf']);
+  await click('[data-run="compress"]');
+  out.push({ tool: 'compress-target', ...(await waitResult('compress')) });
 
   console.log(JSON.stringify(out, null, 1));
   console.log('ERRORS:', errs.length ? errs.join('\n') : 'none');

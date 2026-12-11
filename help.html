@@ -50,6 +50,8 @@
     <li>التقسيم ينشئ ملفًا لكل صفحة، أو ملفًا واحدًا بالصفحات التي تكتبها مثل <span dir="ltr">1-3,5</span>، أو ملفًا منفصلًا لكل نطاق (علامة «ملف منفصل لكل نطاق»).</li>
     <li>الترتيب يتيح حذف صفحة أو تدويرها أو تحريكها، ثم بناء ملف جديد.</li>
     <li class="lim">الضغط يعيد رسم كل صفحة كصورة، لذلك النص يصبح غير قابل للتحديد، وقد يكبر الملف إذا كان أصله نصيًا خفيفًا.</li>
+    <li>يمكنك أيضًا كتابة حجم مستهدف بالميجابايت، فيجرّب الموقع عدة جودات ومقاسات حتى يصل إليه أو يخبرك بأصغر حجم أمكن الوصول إليه.</li>
+    <li class="lim">الضغط إلى حجم صغير جدًا يحتاج عدة محاولات، وكل محاولة ترسم الملف كله، فالملفات الطويلة ستكون أبطأ على الهاتف.</li>
   </ul>
   <h3>قص الصفحات</h3>
   <ul>
@@ -93,6 +95,20 @@
     <li>يستخرج الصور المخزّنة داخل الملف كما هي بجودتها الأصلية، لا صورًا للصفحات.</li>
     <li>صور JPEG تخرج كما هي، والصور المضغوطة الأخرى تخرج PNG. أكثر من صورة تُجمع في ZIP.</li>
     <li class="lim">الصور المقنّعة (بشفافية أو قناع) والصور بصيغ قديمة مثل JPEG 2000 وCCITT تُترك، ويُخبرك العدد. ملف بلا صور يخبرك بذلك بدل إنشاء ملف فارغ.</li>
+  </ul>
+  <h3>حجب المحتوى (Redaction)</h3>
+  <ul>
+    <li>اسحب على الصفحة لتحديد ما تريد حجبه: اسم، رقم، صورة. يمكنك تحديد أكثر من منطقة، والضغط على أي منطقة يزيلها.</li>
+    <li>الحجب حقيقي: الصفحة المحددة تُعاد رسمًا أسود فوق المناطق، ويُحذف النص الأصلي تحتها من الملف، فلا يمكن استخراجه بأي برنامج ولا بالنسخ.</li>
+    <li class="lim">الثمن واضح: الصفحة المحجوبة تصبح صورة، فبقية نصّها لا يُحدَّد ولا يُبحث. الصفحات غير المحجوبة تبقى كما هي بنصها.</li>
+    <li class="lim">المناطق تُطبَّق على الصفحة المعروضة، أو على كل الصفحات بنفس المكان إذا اخترت ذلك. الملف المشفّر بكلمة سر يُرفض حتى تُزال حمايته.</li>
+  </ul>
+  <h3>مقارنة ملفين</h3>
+  <ul>
+    <li>اختر ملفين، فيرسم الموقع كل صفحة من الاثنين ويقارنها بالبكسل، ثم ينزّل تقريرًا HTML يعرض نسبة التغيير في كل صفحة وصورتها من الملفين.</li>
+    <li>ينفع لمراجعة نسخة معدّلة قبل إرسالها، أو للتأكد أن التوقيع أو الختم لم يتغير.</li>
+    <li class="lim">المقارنة بصرية: تغيّر الخط أو لون الخلفية يُحسب تغييرًا أيضًا، والنص نفسه لا يُقارن كلمة بكلمة.</li>
+    <li class="lim">التقرير يحتوي صور الصفحات المختلفة داخل الملف نفسه، فأي شخص يفتح التقرير يرى محتوى الصفحات. احتفظ به في مكان أمين.</li>
   </ul>
   <h3>الحماية بكلمة سر وإزالة الحماية</h3>
   <ul>
@@ -167,6 +183,8 @@
       <li>Split makes one file per page, one file holding the pages you type such as 1-3,5, or a separate file for each range (the "one file per range" box).</li>
       <li>Organize lets you delete, rotate or move pages, then build a new file.</li>
       <li class="lim">Compression redraws every page as an image, so text stops being selectable, and a light text PDF can even grow.</li>
+      <li>You can also type a target size in megabytes: the tool tries several qualities and scales until it gets there, or tells you the smallest it managed.</li>
+      <li class="lim">A very small target takes several passes, and each pass draws the whole file, so a long document is slower on a phone.</li>
     </ul>
     <h3>Crop pages</h3>
     <ul>
@@ -210,6 +228,20 @@
       <li>Pulls out the images stored inside the file at their own quality, not pictures of the pages.</li>
       <li>JPEG images come out as they are and other compressed images come out as PNG. More than one arrives as a ZIP.</li>
       <li class="lim">Masked images (transparency or a mask) and older formats such as JPEG 2000 and CCITT are left out, and the count tells you how many. A file with no images says so instead of producing an empty download.</li>
+    </ul>
+    <h3>Redact</h3>
+    <ul>
+      <li>Drag over the page to mark what must be hidden: a name, a number, a picture. You can mark several areas, and tapping one removes it.</li>
+      <li>The hiding is real: the marked page is redrawn with those areas blacked out and the original text underneath is dropped from the file, so no program and no copy-paste can bring it back.</li>
+      <li class="lim">The cost is plain: a redacted page becomes an image, so the rest of its text can no longer be selected or searched. Pages you do not redact keep their text.</li>
+      <li class="lim">Areas apply to the page you are looking at, or to every page in the same place if you tick that box. A file locked with a password is refused until it is unlocked.</li>
+    </ul>
+    <h3>Compare two files</h3>
+    <ul>
+      <li>Pick two files: every page of each is drawn and compared pixel by pixel, then an HTML report downloads showing how much each page changed, with both versions side by side.</li>
+      <li>Useful before sending a revised copy, or to confirm a signature or stamp did not move.</li>
+      <li class="lim">The comparison is visual: a font or background colour change counts as a change too, and the text itself is not compared word by word.</li>
+      <li class="lim">The report embeds pictures of the changed pages, so anyone who opens it sees that content. Keep it somewhere safe.</li>
     </ul>
     <h3>Password protection and unlocking</h3>
     <ul>

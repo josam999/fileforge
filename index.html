@@ -115,6 +115,8 @@
       <button class="tab" type="button" data-tool="bookmarks" data-i18n="t_bm"></button>
       <button class="tab" type="button" data-tool="longimg" data-i18n="t_long"></button>
       <button class="tab" type="button" data-tool="extract" data-i18n="t_extract"></button>
+      <button class="tab" type="button" data-tool="redact" data-i18n="t_redact"></button>
+      <button class="tab" type="button" data-tool="compare" data-i18n="t_cmp"></button>
     </div>
 
     <div class="panel" data-panel="img2pdf">
@@ -159,6 +161,11 @@
         <label for="tPdfQ" data-i18n="t_quality"></label>
         <input id="tPdfQ" type="range" min="30" max="90" value="70"><output id="tPdfQOut">70</output>
       </div>
+      <div class="optrow">
+        <label for="tPdfTarget" data-i18n="t_target"></label>
+        <input id="tPdfTarget" type="number" min="0" step="0.1" dir="ltr" placeholder="MB">
+      </div>
+      <p class="sizes" data-i18n="t_target_hint"></p>
       <button class="btn primary" type="button" data-run="compress" data-i18n="t_compressRun"></button>
       <div class="tres" data-res="compress"></div>
     </div>
@@ -458,6 +465,41 @@
       </div>
       <button class="btn primary" type="button" data-run="extract" data-i18n="t_extract_run"></button>
       <div class="tres" data-res="extract"></div>
+    </div>
+
+    <div class="panel" data-panel="redact" hidden>
+      <p class="muted" data-i18n="t_redact_help"></p>
+      <button class="btn" type="button" data-pick="redact" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="redact"></ul>
+      <div id="redactUI" hidden>
+        <div class="sigbar">
+          <button class="btn ghost small" type="button" id="redactPrev" data-i18n="t_prev"></button>
+          <span class="sizes" id="redactPageLbl"></span>
+          <button class="btn ghost small" type="button" id="redactNext" data-i18n="t_next"></button>
+        </div>
+        <div class="sigstage" id="redactStage">
+          <img id="redactPageImg" alt="">
+          <div class="redactlayer" id="redactLayer"></div>
+        </div>
+        <p class="sizes" id="redactCount"></p>
+        <label class="check"><input type="checkbox" id="redactAll"> <span data-i18n="t_redact_all"></span></label>
+        <div class="optrow">
+          <button class="btn ghost small" type="button" id="redactClear" data-i18n="t_redact_clear"></button>
+        </div>
+        <button class="btn primary" type="button" id="redactRun" data-i18n="t_redact_run"></button>
+        <p class="sizes" data-i18n="n_pdf_redact"></p>
+      </div>
+      <div class="tres" data-res="redact"></div>
+    </div>
+
+    <div class="panel" data-panel="compare" hidden>
+      <p class="muted" data-i18n="t_cmp_help"></p>
+      <button class="btn" type="button" data-pick="compare" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="compare"></ul>
+      <button class="btn" type="button" id="cmpPick" data-i18n="t_cmp_pick"></button>
+      <p class="sizes" id="cmpName"></p>
+      <button class="btn primary" type="button" data-run="compare" data-i18n="t_cmp_run"></button>
+      <div class="tres" data-res="compare"></div>
     </div>
     <input id="toolFile" type="file" multiple hidden>
     <input id="toolFile2" type="file" accept="application/pdf,.pdf" hidden>
