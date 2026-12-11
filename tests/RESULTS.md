@@ -491,3 +491,30 @@ Two root causes:
 1. Every pdf-lib tool loaded encrypted files with `ignoreEncryption` and saved them again. pdf-lib copies encrypted bytes unchanged, so the saved PDF was corrupt (poppler: "Couldn't find trailer dictionary", "Catalog object is wrong type"), which is why numbering and watermarks looked like they did nothing. Files are now detected as encrypted on load and decrypted in the browser with the empty user password first (js/pdfcrypt.js), then edited normally. `unlockPdf` now accepts an empty password, because for these files the user password really is empty.
 2. The PDF writer in js/pdfcrypt.js wrote dictionary keys without escaping. This file carries a key named `Text - LOGO (Right-Bottom)`; written raw it produced `/Text - LOGO (Right-Bottom)` and every reader rejected the object ("Dictionary key must be a name object"). Keys are now escaped as `#20`-style names. This also fixes Remove password for any file with such keys.
 3. Also fixed: `pdfPagesReady` caught load errors with `pdfLibFail` in a way that resolved with an Error object instead of rejecting, so callers received a non-document and threw "doc.getPages is not a function". It now rejects with the coded bilingual error, and a document with no readable pages is refused instead of being reported as one page.
+
+---
+
+# Verification results (2026-12-12, PDF gap-fill run)
+
+Same harness, same sample files, run before any change and after every batch. All numbers below are from headless Chrome 157 against the files in `tests/samples`.
+
+## Before / after
+
+| Check | Before the changes | After |
+|---|---|---|
+| Conversion matrix (`tests/jobs.json`, 69 jobs) | 69 OK, 0 FAIL | 69 OK, 0 FAIL |
+| PDF tools baseline (`tests/tools.js`, 16 checks) | 16 OK | 16 OK |
+| New tools through the real UI (`tests/ui.js`) | — | 12 flows OK, 0 console errors |
+| Bookmarks / long image / extract (`tests/b2.js`) | — | 7 OK |
+| Redaction / target size / compare (`tests/b3.js`) | — | 6 OK |
+| OCR under the new CSP (`tests/ocr.js`) | — | OK (worker, wasm and language data all load) |
+| Hostile documents (`tests/security.js`) | — | 4 cases, nothing executed, no path escapes |
+
+## What the new samples prove
+
+- `protected.pdf` (qpdf, RC4, no print/copy, empty user password): page numbers, watermark and split still work on it, which is the shape of the 277-page Arabic book that failed on 2026-12-05.
+- `rot90.pdf` (a page with its own `/Rotate 90`): resizing to A4 keeps the page the right way up. The first version was 180 degrees out; it was caught by rendering the output and looking at it, not by a page count.
+- `form.pdf`: 5 AcroForm fields of every kind are read and filled.
+- `bookmarks.pdf`: a nested outline (Chapter 1 > Section 1.1, Chapter 2) is read with correct page numbers and written back with sibling links.
+- `flate-img.pdf` and `flate-pred.pdf`: Flate images decode pixel-exactly, including the PNG predictor path (checked against the expected gradient values, not just "a PNG came out").
+- `hostile.html`, `hostile.md`, `hostile-bm.pdf`: a script, an `onerror`, a `javascript:` link and a `../../evil` bookmark title. Nothing ran; the zip entries came out as `hostile-bm-evil-1.pdf`.
