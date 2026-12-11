@@ -1,3 +1,4 @@
+const os=require('os');const path0=require('path');
 const puppeteer=require('puppeteer-core');const fs=require('fs');
 (async()=>{
  const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox','--disable-gpu']});
@@ -16,10 +17,10 @@ const puppeteer=require('puppeteer-core');const fs=require('fs');
   await run('nup2-rot',()=>T.nupPdf(rot,{perSheet:2}));
   return out;
  });
- fs.mkdirSync('out-b4',{recursive:true});
+ const OUT=path0.join(os.tmpdir(),'fileforge-tests','out-b4');fs.mkdirSync(OUT,{recursive:true});
  for(const r of res){
   if(!r.ok){console.log('FAIL',r.label,'|',r.err);continue;}
-  const f='out-b4/'+r.label+'__'+r.name;
+  const f=OUT+'/'+r.label+'__'+r.name;
   fs.writeFileSync(f,Buffer.from(r.b64,'base64'));
   console.log('OK  ',r.label,'->',r.name,r.size,r.note||'',JSON.stringify(r.extra));
  }

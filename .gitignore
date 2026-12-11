@@ -1,6 +1,6 @@
+# Harness output: written locally, never published.
 out/
-out-b1/
+out-*/
 out-tools/
 node_modules/
-package.json
 package-lock.json

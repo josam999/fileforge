@@ -1,3 +1,4 @@
+const os=require('os');const path0=require('path');
 // Regression harness for the PDF tools (the .ptools card), separate from the conversion matrix in jobs.json.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
@@ -60,14 +61,14 @@ const { PDFDocument } = require('pdf-lib');
   });
 
   // verify what came back
-  fs.mkdirSync('out-tools', { recursive: true });
+  const OUT=path0.join(os.tmpdir(),'fileforge-tests','out-tools');fs.mkdirSync(OUT,{recursive:true});
   const { execFileSync } = require('child_process');
   for (const r of results) {
     let verdict = '';
     if (!r.ok) { console.log('FAIL', r.label, '|', r.err); continue; }
     let file = null;
     if (r.b64) {
-      file = path.join('out-tools', r.label + '__' + r.name);
+      file = path0.join(OUT, r.label + '__' + r.name);
       fs.writeFileSync(file, Buffer.from(r.b64, 'base64'));
     }
     if (r.expect && r.expect.indexOf('pages') > -1 && file && /pdf$/.test(file)) {
