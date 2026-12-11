@@ -51,8 +51,15 @@
     $('#opts').hidden = !(q || w || s);
   }
 
+  /* A file this large cannot be held in a phone's memory together with its
+     output, and the tab would be killed without an explanation. */
+  var MAX_FILE = 300 * 1024 * 1024;
   function addFiles(list) {
     Array.prototype.forEach.call(list, function (f) {
+      if (f.size > MAX_FILE) {
+        alert(T('tooBig').replace('NUM', Math.round(f.size / 1048576)));
+        return;
+      }
       var t = FF.targetsFor(f.name);
       var it = { id: ++uid, file: f, targets: t, to: t.length ? (t[0].to) : null, state: 'idle', progress: 0 };
       // sensible default for images: avoid "same format" first

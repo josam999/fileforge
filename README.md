@@ -82,6 +82,16 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 - Help page: a separate help.html (linked from the header) explains every tool and its limits in Arabic and English, so the home page stays light for a weak phone.
 
 
+## Security
+
+- A Content Security Policy is set on every page: scripts and styles only from this origin (plus the analytics counter the site already used), images from `data:`/`blob:`, no `object`, no `base`, no form posts. It is a second lock behind the code: an injected inline handler is blocked even if a sanitiser ever misses one.
+- Anything that came out of a document is cleaned before it reaches the page or a generated file: `script`, `style`, `iframe`, `object`, `embed`, `link`, `meta`, `base`, `form`, `svg` are dropped, every `on*` attribute is removed, and `javascript:`/`vbscript:`/`data:text/html` URLs are stripped. Applied to Word output, to HTML input before it is measured, to Markdown before it becomes an HTML file, and to plain text extraction.
+- pdf.js runs with `isEvalSupported: false`, so a PDF cannot push the renderer into evaluating generated code.
+- ZIP entry names and download names are sanitised at the choke point: path separators, control characters and leading dots are removed, and duplicate names get a suffix instead of overwriting each other. A bookmark title such as `../../evil` becomes `evil`.
+- Compare refuses more than 150 pages, the long image has a pixel ceiling, compress-to-size stops after eight passes, and a file over 300 MB is refused with a message instead of killing the tab.
+- PDF JavaScript, launch actions and embedded files are never executed: the app only reads page content, and it never renders annotations or links.
+- Verified in the test harness: a hostile HTML file with `onclick`, `onerror`, an inline `script` and a `javascript:` link converts without running anything (`window.__pwned` stays unset) and its Markdown counterpart produces an HTML file with no `script`, no `onerror` and no `javascript:` URL.
+
 ## Bad files and errors
 
 Damaged or wrongly named files are refused with a plain Arabic and English message instead of a raw library error: invalid PDF, invalid Word document, invalid Excel workbook, password-protected PDF, empty (0-byte) file, empty text. Scanned PDFs offer OCR instead of producing an empty document. A low-confidence OCR result is flagged in the result row so it is not taken as correct text.

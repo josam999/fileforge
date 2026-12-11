@@ -164,7 +164,9 @@
     var a = document.createElement('a');
     a.className = 'btn primary';
     a.href = URL.createObjectURL(r.blob);
-    a.download = r.name;
+    /* A download name comes from the user's own file name, so it is stripped of
+       path separators and control characters before the browser sees it. */
+    a.download = String(r.name || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/^[.\s]+/, '').slice(0, 120) || 'file';
     a.textContent = t('download');
     box.appendChild(a);
   }

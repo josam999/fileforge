@@ -46,6 +46,33 @@
     return AR.test(s) ? s.normalize('NFKC').replace(/\u0627\u0647\u0644\u0644/g, '\u0627\u0644\u0644\u0647') : s;
   }
   function codedError(msg, code) { var e = new Error(msg); e.code = code; return e; }
+  /* Anything that came out of a document (Word, Markdown, HTML) is stripped of
+     the parts that could run code or reach the network before it is put into the
+     page or into a generated file. The documents are the user's, but a document
+     that was forwarded to them is not necessarily benign. */
+  var HTML_DROP = /^(script|style|iframe|frame|frameset|object|embed|applet|link|meta|base|form|input|button|textarea|select|svg|math)$/i;
+  function sanitizeDom(root) {
+    if (!root || !root.querySelectorAll) return root;
+    Array.prototype.slice.call(root.querySelectorAll('*')).forEach(function (e) {
+      if (HTML_DROP.test(e.tagName)) { if (e.parentNode) e.parentNode.removeChild(e); return; }
+      Array.prototype.slice.call(e.attributes || []).forEach(function (a) {
+        var n = a.name.toLowerCase(), v = String(a.value || '');
+        if (/^on/.test(n)) { e.removeAttribute(a.name); return; }
+        if ((n === 'href' || n === 'src' || n === 'action' || n === 'xlink:href') && /^\s*(javascript|vbscript|data:text\/html)/i.test(v)) {
+          e.removeAttribute(a.name);
+        }
+        if (n === 'srcdoc') e.removeAttribute(a.name);
+      });
+    });
+    return root;
+  }
+  function sanitizeHtmlStr(html) {
+    try {
+      var d = new DOMParser().parseFromString(String(html || ''), 'text/html');
+      sanitizeDom(d);
+      return d.body ? d.body.innerHTML : '';
+    } catch (e) { return ''; }
+  }
   function esc(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
@@ -65,7 +92,15 @@
     // files: [{name, data:Uint8Array}]
     return libs.zip().then(function () {
       var o = {};
-      files.forEach(function (f) { o[f.name] = [f.data, { level: 0 }]; });
+      files.forEach(function (f) {
+        /* Entry names come from the user's file names and, for bookmarks, from
+           the document's own text. Both are cleaned here so an entry can never
+           carry a path ("../x") or a control character, and duplicates get a
+           suffix instead of silently overwriting each other. */
+        var n = safeName(f.name, 'file');
+        if (o[n]) { var dot = n.lastIndexOf('.'); n = (dot > 0 ? n.slice(0, dot) + '-' + Object.keys(o).length : n + '-' + Object.keys(o).length) + (dot > 0 ? n.slice(dot) : ''); }
+        o[n] = [f.data, { level: 0 }];
+      });
       var z = fflate.zipSync(o);
       return blobOf(z, 'application/zip');
     });
@@ -75,7 +110,7 @@
   /* ---------- PDF ---------- */
   function openPdf(file) {
     return libs.pdf().then(function () { return readBuf(file); }).then(function (buf) {
-      return pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise.catch(function (e) {
+      return pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch(function (e) {
         if (e && (e.name === 'PasswordException' || /password/i.test(e.message || ''))) throw codedError(MSG_PW, 'PDF_LOCKED');
         if (e && /invalid pdf|missing pdf|unexpected end|no pdf header|invalid header|bad xref|not a pdf|invalid|corrupt/i.test((e.name || '') + ' ' + (e.message || ''))) throw codedError(MSG_BADPDF, 'PDF_INVALID');
         throw e;
@@ -1138,7 +1173,8 @@
           im.replaceWith(sp);
         } else { im.removeAttribute('srcset'); }
       });
-      d.querySelectorAll('source,video,audio,canvas,svg image').forEach(function (e) { e.remove(); });
+      d.querySelectorAll('source,video,audio,canvas,svg image,script,iframe,object,embed,form,link,meta,base').forEach(function (e) { e.remove(); });
+      sanitizeDom(d);
       if (!d.body || !d.body.textContent.trim() && !d.body.querySelector('img,table,hr')) throw codedError(MSG_HTML_EMPTY, 'EMPTY_TEXT');
       var css = Array.prototype.map.call(d.querySelectorAll('style'), function (s) { return s.textContent; }).join('\n');
       d.querySelectorAll('style').forEach(function (e) { e.remove(); });
@@ -1380,6 +1416,7 @@
       var host = document.createElement('div');
       host.style.cssText = 'position:fixed;left:-99999px;top:0;width:' + PAGE_W + 'px;' + DOC_CSS;
       host.innerHTML = html;
+      sanitizeDom(host);
       host.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,td,th,blockquote').forEach(function (e) { e.setAttribute('dir', 'auto'); });
       host.querySelectorAll('ul,ol').forEach(function (e) {
         var first = e.querySelector('li');
@@ -1767,7 +1804,13 @@
       return out;
     });
   }
-  function mdToHtmlStr(md) { return libs.marked().then(function () { return marked.parse(md); }); }
+  function mdToHtmlStr(md) {
+    return libs.marked().then(function () {
+      /* marked keeps raw HTML from the source, so the result is cleaned before it
+         becomes a file someone will open. */
+      return sanitizeHtmlStr(marked.parse(md));
+    });
+  }
 
   function textSource(file) { return readText(file).then(function (s) { return s.replace(/^\uFEFF/, ''); }); }
   function txtRows(s) { return s.replace(/\r\n?/g, '\n').split('\n'); }
@@ -2258,6 +2301,7 @@
   function htmlToText(html) {
     var d = document.createElement('div');
     d.innerHTML = html;
+    sanitizeDom(d);
     var blocks = [];
     function walk(node) {
       var kids = node.childNodes;
@@ -2312,7 +2356,7 @@
     }).then(function (ab) {
       var bytes = new Uint8Array(ab);
       return global.FFTIFF.decode(bytes, function (pdfBytes) {
-        return pdfjsLib.getDocument({ data: pdfBytes }).promise.then(function (doc) {
+        return pdfjsLib.getDocument({ data: pdfBytes, isEvalSupported: false }).promise.then(function (doc) {
           var canvases = [], chain = Promise.resolve();
           for (var p = 1; p <= doc.numPages; p++) (function (p) {
             chain = chain.then(function () { return doc.getPage(p); }).then(function (page) {
@@ -4325,6 +4369,7 @@
   /* ================= Batch 3: redaction, target-size compression, comparison ================= */
   var MSG_REDACT_NONE = 'لم تحدد أي منطقة للحجب. اسحب على الصفحة لتحديد ما تريد حجبه. / No area marked. Drag on the page to mark what should be hidden.';
   var MSG_TARGET_BAD = 'اكتب حجمًا مستهدفًا أكبر من صفر. / Type a target size above zero.';
+  var MSG_CMP_BIG = 'المقارنة ترسم كل صفحة من الملفين، فلا تعمل على أكثر من 150 صفحة على الهاتف. / The comparison draws every page of both files, so it does not run on more than 150 pages on a phone.';
 
   /* Redaction is the one tool where "cover" is not good enough: a black box drawn
      over a live text page leaves the words underneath, and any text extraction
@@ -4473,6 +4518,9 @@
     return Promise.all([openPdf(fileA), openPdf(fileB)]).then(function (d) {
       var A = d[0], B = d[1];
       var n = Math.max(A.numPages, B.numPages);
+      /* Every page of both files is drawn, so a 500-page pair would lock a phone
+         for many minutes; the cap says so instead. */
+      if (n > 150) throw codedError(MSG_CMP_BIG, 'CMP_TOO_BIG');
       var rows = [], chain = Promise.resolve(), changedPages = 0;
       for (var p = 1; p <= n; p++) (function (num) {
         chain = chain.then(function () {
