@@ -1614,8 +1614,21 @@
   }
   function csvToObjects(rows) {
     if (!rows.length) return [];
-    var head = rows[0].map(function (h, i) { return h || 'column' + (i + 1); });
-    return rows.slice(1).map(function (r) { var o = {}; head.forEach(function (h, i) { o[h] = autoValue(r[i] === undefined ? '' : r[i]); }); return o; });
+    /* two columns with the same heading, or a row with more cells than the
+       heading has, used to lose data without a word: the second column
+       overwrote the first, and the extra cells were dropped. Give the repeats
+       and the extras their own keys so every cell reaches the JSON. */
+    var seen = {}, head = rows[0].map(function (h, i) {
+      var k = h || 'column' + (i + 1);
+      if (seen[k]) { seen[k]++; var n = k + '_' + seen[k]; while (seen[n]) { seen[k]++; n = k + '_' + seen[k]; } seen[n] = 1; return n; }
+      seen[k] = 1; return k;
+    });
+    return rows.slice(1).map(function (r) {
+      var o = {};
+      head.forEach(function (h, i) { o[h] = autoValue(r[i] === undefined ? '' : r[i]); });
+      for (var i = head.length; i < r.length; i++) o['column' + (i + 1)] = autoValue(r[i]);
+      return o;
+    });
   }
   function jsonToRows(data) {
     if (!Array.isArray(data)) {
