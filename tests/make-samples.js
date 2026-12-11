@@ -46,3 +46,46 @@ const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
   fs.writeFileSync(dir + 'ar-img.pdf', await d2.save());
   console.log('ar-img.pdf', fs.statSync(dir + 'ar-img.pdf').size);
 })();
+
+// 4. a five-page PDF with a nested outline, for the bookmark tools.
+(async () => {
+  const { PDFName, PDFNumber, PDFDict, PDFArray, PDFHexString } = require('pdf-lib');
+  const dir = 'tests/samples/';
+  const doc = await PDFDocument.create();
+  const f = await doc.embedFont(StandardFonts.Helvetica);
+  for (let i = 1; i <= 5; i++) {
+    const pg = doc.addPage([595, 842]);
+    pg.drawText('Page ' + i, { x: 60, y: 760, size: 20, font: f });
+  }
+  const ctx = doc.context;
+  const pages = doc.getPages();
+  const outlinesRef = ctx.nextRef();
+  const mk = (title, pageIdx, parentRef) => {
+    const ref = ctx.nextRef();
+    const d = PDFDict.withContext(ctx);
+    d.set(PDFName.of('Title'), PDFHexString.fromText(title));
+    d.set(PDFName.of('Parent'), parentRef);
+    const dest = PDFArray.withContext(ctx);
+    dest.push(pages[pageIdx].ref);
+    dest.push(PDFName.of('Fit'));
+    d.set(PDFName.of('Dest'), dest);
+    ctx.assign(ref, d);
+    return ref;
+  };
+  const ch1 = mk('Chapter 1', 0, outlinesRef);
+  const sub = mk('Section 1.1', 1, ch1);
+  const ch2 = mk('Chapter 2', 3, outlinesRef);
+  ctx.lookup(ch1, PDFDict).set(PDFName.of('Next'), ch2);
+  ctx.lookup(ch2, PDFDict).set(PDFName.of('Prev'), ch1);
+  const d1 = ctx.lookup(ch1, PDFDict);
+  d1.set(PDFName.of('First'), sub); d1.set(PDFName.of('Last'), sub); d1.set(PDFName.of('Count'), PDFNumber.of(1));
+  const root = PDFDict.withContext(ctx);
+  root.set(PDFName.of('Type'), PDFName.of('Outlines'));
+  root.set(PDFName.of('First'), ch1);
+  root.set(PDFName.of('Last'), ch2);
+  root.set(PDFName.of('Count'), PDFNumber.of(3));
+  ctx.assign(outlinesRef, root);
+  doc.catalog.set(PDFName.of('Outlines'), outlinesRef);
+  fs.writeFileSync(dir + 'bookmarks.pdf', await doc.save());
+  console.log('bookmarks.pdf', fs.statSync(dir + 'bookmarks.pdf').size);
+})();

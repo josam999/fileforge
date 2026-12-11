@@ -65,6 +65,25 @@ const fs = require('fs');
   await click('[data-run="split"]');
   out.push({ tool: 'split-perrange', ...(await waitResult('split')) });
 
+  // bookmarks: read, add one, save
+  await p.evaluate(() => document.querySelector('.tab[data-tool="bookmarks"]').click());
+  await pick('#toolFile', ['bookmarks.pdf']);
+  await p.waitForFunction(() => { const b = document.querySelector('#bmList'); return b && b.children.length > 0; }, { timeout: 10000 });
+  const bmRows = await p.evaluate(() => document.querySelector('#bmList').children.length);
+  await p.evaluate(() => {
+    document.querySelector('#bmTitle').value = 'Chapter three';
+    document.querySelector('#bmPage').value = '5';
+    document.querySelector('#bmAdd').click();
+  });
+  const bmRows2 = await p.evaluate(() => document.querySelector('#bmList').children.length);
+  await click('#bmRun');
+  out.push({ tool: 'bookmarks-save', rowsBefore: bmRows, rowsAfter: bmRows2, ...(await waitResult('bookmarks')) });
+  await click('#bmSplit');
+  out.push({ tool: 'bookmarks-split', ...(await waitResult('bookmarks')) });
+
+  await runTool('longimg', 'longimg', ['ar-img.pdf']);
+  await runTool('extract', 'extract', ['flate-pred.pdf']);
+
   console.log(JSON.stringify(out, null, 1));
   console.log('ERRORS:', errs.length ? errs.join('\n') : 'none');
   await b.close();

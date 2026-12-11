@@ -3842,46 +3842,484 @@
 
   function rangeLabel(g) { return g.length > 1 ? (g[0] + '-' + g[g.length - 1]) : String(g[0]); }
 
-  function splitByGroups(file, src, PDFLib, groups, o) {
+  function splitNamedGroups(file, PDFLib, groups, o) {
     var parts = [];
     function finish() {
+      if (!parts.length) return Promise.reject(codedError(MSG_BADRANGE.replace(/NUM/g, '?'), 'BAD_RANGE'));
       if (parts.length === 1) return { blob: new Blob([parts[0].data], { type: 'application/pdf' }), name: parts[0].name, note: 'pdf-split-ranges', pages: 1 };
       return zipFiles(parts).then(function (z) {
         return { blob: z, name: base(file.name) + '-ranges.zip', note: 'zip-ranges', pages: parts.length, files: parts.length };
       });
     }
-    if (src.isEncrypted) {
-      /* pdf-lib cannot copy the pages of an encrypted file, so they are drawn once
-         and the ranges are regrouped from those images. */
-      return rasterPages(file, { quality: 85, maxDim: 1600, onProgress: o.onProgress }).then(function (imgs) {
-        var chain = Promise.resolve();
-        groups.forEach(function (g) {
-          chain = chain.then(function () {
-            var pages = g.map(function (p) { return imgs[p - 1]; }).filter(Boolean);
-            if (!pages.length) return;
-            return buildPdfFromJpegs(pages).arrayBuffer().then(function (ab) {
-              parts.push({ name: base(file.name) + '-' + rangeLabel(g) + '.pdf', data: new Uint8Array(ab) });
+    return pdfPagesReady(PDFLib, file).then(function (src) {
+      if (src.isEncrypted) {
+        /* pdf-lib cannot copy the pages of an encrypted file, so they are drawn
+           once and the groups are rebuilt from those images. */
+        return rasterPages(file, { quality: 85, maxDim: 1600, onProgress: o.onProgress }).then(function (imgs) {
+          var chain = Promise.resolve();
+          groups.forEach(function (g) {
+            chain = chain.then(function () {
+              var pages = g.pages.map(function (p) { return imgs[p - 1]; }).filter(Boolean);
+              if (!pages.length) return;
+              return buildPdfFromJpegs(pages).arrayBuffer().then(function (ab) {
+                parts.push({ name: safeName(base(file.name), 'file') + '-' + safeName(g.label, 'part') + '.pdf', data: new Uint8Array(ab) });
+              });
             });
           });
-        });
-        return chain;
-      }).then(finish);
-    }
-    var chain = Promise.resolve();
-    groups.forEach(function (g, gi) {
-      chain = chain.then(function () {
-        return PDFLib.PDFDocument.create().then(function (doc) {
-          return doc.copyPages(src, g.map(function (p) { return p - 1; })).then(function (pp) {
-            pp.forEach(function (x) { doc.addPage(x); });
-            return doc.save();
+          return chain;
+        }).then(finish);
+      }
+      var chain = Promise.resolve();
+      groups.forEach(function (g, gi) {
+        chain = chain.then(function () {
+          return PDFLib.PDFDocument.create().then(function (doc) {
+            return doc.copyPages(src, g.pages.map(function (p) { return p - 1; })).then(function (pp) {
+              pp.forEach(function (x) { doc.addPage(x); });
+              return doc.save();
+            });
+          }).then(function (bytes) {
+            parts.push({ name: safeName(base(file.name), 'file') + '-' + safeName(g.label, 'part') + '.pdf', data: new Uint8Array(bytes) });
+            if (o.onProgress) o.onProgress((gi + 1) / groups.length);
           });
-        }).then(function (bytes) {
-          parts.push({ name: base(file.name) + '-' + rangeLabel(g) + '.pdf', data: new Uint8Array(bytes) });
-          if (o.onProgress) o.onProgress((gi + 1) / groups.length);
+        });
+      });
+      return chain.then(finish);
+    });
+  }
+
+  function splitByGroups(file, src, PDFLib, groups, o) {
+    return splitNamedGroups(file, PDFLib, groups.map(function (g) {
+      return { pages: g, label: rangeLabel(g) };
+    }), o);
+  }
+
+  /* ================= Batch 2: bookmarks, split by bookmarks, long image, embedded images ================= */
+  var MSG_NO_BOOKMARKS = 'هذا الملف لا يحتوي فهرسًا (إشارات مرجعية). / This file has no bookmarks.';
+  var MSG_LONG_BIG = 'الصفحات أكثر من أن تخرج في صورة واحدة على هذا الجهاز. / There are too many pages for one image on this device.';
+
+  /* Any name that ends up in a ZIP entry or a download goes through this first:
+     a bookmark title is file content, and file content must never be able to
+     write a path ("../x.pdf") or a hidden file. */
+  function safeName(s, fallback) {
+    var out = String(s == null ? '' : s)
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/[\\/:*?"<>|\u202a-\u202e]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^[.\s]+/, '')
+      .trim();
+    if (out.length > 60) out = out.slice(0, 60).trim();
+    if (!out || /^\.+$/.test(out)) out = fallback || 'file';
+    return out;
+  }
+
+  function destPageNum(pdf, dest) {
+    var p = Promise.resolve(dest);
+    if (typeof dest === 'string') p = pdf.getDestination(dest);
+    return p.then(function (d) {
+      if (!d || !d.length) return 0;
+      var ref = d[0];
+      if (typeof ref === 'number') return ref + 1;
+      return pdf.getPageIndex(ref).then(function (i) { return i + 1; });
+    }).catch(function () { return 0; });
+  }
+
+  function readBookmarks(file) {
+    return openPdf(file).then(function (pdf) {
+      return pdf.getOutline().then(function (outline) {
+        if (!outline || !outline.length) return { count: 0, items: [], pages: pdf.numPages };
+        var items = [];
+        function walk(nodes, depth) {
+          var chain = Promise.resolve();
+          nodes.forEach(function (n) {
+            chain = chain.then(function () {
+              return destPageNum(pdf, n.dest).then(function (page) {
+                items.push({ title: String(n.title || ''), page: page, depth: depth });
+                if (n.items && n.items.length) return walk(n.items, depth + 1);
+              });
+            });
+          });
+          return chain;
+        }
+        return walk(outline, 0).then(function () {
+          return { count: items.length, items: items, pages: pdf.numPages };
         });
       });
     });
-    return chain.then(finish);
+  }
+
+  function setBookmarks(file, o) {
+    o = o || {};
+    var items = (o.items || []).filter(function (it) { return it && String(it.title || '').trim(); });
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        var ctx = doc.context;
+        var pages = doc.getPages();
+        var Name = PDFLib.PDFName, Dict = PDFLib.PDFDict, Arr = PDFLib.PDFArray,
+          Num = PDFLib.PDFNumber, Hex = PDFLib.PDFHexString;
+        var outlinesRef = ctx.nextRef();
+        var total = 0;
+        function build(list, parentRef, level) {
+          var refs = [];
+          list.forEach(function (it) {
+            var ref = ctx.nextRef();
+            var d = Dict.withContext(ctx);
+            d.set(Name.of('Title'), Hex.fromText(String(it.title).slice(0, 200)));
+            d.set(Name.of('Parent'), parentRef);
+            var pageIdx = Math.max(0, Math.min(pages.length - 1, Math.round(+it.page || 1) - 1));
+            var dest = Arr.withContext(ctx);
+            dest.push(pages[pageIdx].ref);
+            dest.push(Name.of('Fit'));
+            d.set(Name.of('Dest'), dest);
+            var kids = (it.children && it.children.length) ? build(it.children, ref, level + 1) : null;
+            if (kids && kids.length) {
+              d.set(Name.of('First'), kids[0]);
+              d.set(Name.of('Last'), kids[kids.length - 1]);
+              var n = 0;
+              (function count(node) { node.children.forEach(function (c) { n++; count(c); }); })(it);
+              d.set(Name.of('Count'), Num.of(n));
+            }
+            ctx.assign(ref, d);
+            refs.push(ref);
+            total++;
+          });
+          /* Every viewer walks First then Next, so siblings have to point at
+             each other; without this only the first bookmark is visible. */
+          for (var k = 0; k < refs.length; k++) {
+            var dd = ctx.lookup(refs[k], Dict);
+            if (k > 0) dd.set(Name.of('Prev'), refs[k - 1]);
+            if (k < refs.length - 1) dd.set(Name.of('Next'), refs[k + 1]);
+          }
+          return refs;
+        }
+        /* The list arrives flat with a depth per row; rebuild the tree from it so
+           an untouched outline keeps its nesting. */
+        var roots = [];
+        var stack = [];
+        items.forEach(function (it) {
+          var depth = Math.max(0, Math.min(stack.length, Math.round(+it.depth || 0)));
+          var node = { title: it.title, page: it.page, depth: depth, children: [] };
+          if (depth === 0) roots.push(node);
+          else (stack[depth - 1] || roots[roots.length - 1] || node).children.push(node);
+          stack[depth] = node;
+          stack.length = depth + 1;
+        });
+        var top = build(roots, outlinesRef, 0);
+        if (!top.length) return Promise.reject(codedError(MSG_NO_BOOKMARKS, 'NO_BOOKMARKS'));
+        var root = Dict.withContext(ctx);
+        root.set(Name.of('Type'), Name.of('Outlines'));
+        root.set(Name.of('First'), top[0]);
+        root.set(Name.of('Last'), top[top.length - 1]);
+        root.set(Name.of('Count'), Num.of(total));
+        ctx.assign(outlinesRef, root);
+        doc.catalog.set(Name.of('Outlines'), outlinesRef);
+        return doc.save().then(function (bytes) {
+          var blob = blobOf(bytes, 'application/pdf');
+          return { blob: blob, name: base(file.name) + '-bookmarks.pdf', note: 'pdf-bookmarks', count: total, pages: pages.length, after: blob.size, before: file.size };
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function splitByBookmarks(file, o) {
+    o = o || {};
+    return Promise.all([loadPdfLib(), readBookmarks(file)]).then(function (r) {
+      var PDFLib = r[0], bm = r[1];
+      var marks = bm.items.filter(function (it) { return it.page > 0 && (!o.topOnly || it.depth === 0); });
+      if (!marks.length) throw codedError(MSG_NO_BOOKMARKS, 'NO_BOOKMARKS');
+      marks.sort(function (a, b) { return a.page - b.page; });
+      var groups = [];
+      marks.forEach(function (m, i) {
+        var start = m.page;
+        var end = (i + 1 < marks.length) ? Math.max(start, marks[i + 1].page - 1) : bm.pages;
+        var pages = [];
+        for (var p = start; p <= end; p++) pages.push(p);
+        groups.push({ pages: pages, label: safeName(m.title, 'chapter') + '-' + (start === end ? start : start + '-' + end) });
+      });
+      return splitNamedGroups(file, PDFLib, groups, o);
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function longImage(file, o) {
+    o = o || {};
+    var width = Math.max(240, Math.min(2000, Math.round(o.width || 900)));
+    var q = (o.quality || 80) / 100;
+    var type = o.type === 'png' ? 'image/png' : 'image/jpeg';
+    var MAX_PX = 12e6;          // about 48 MB of canvas memory: the phone limit
+    return openPdf(file).then(function (pdf) {
+      var n = pdf.numPages;
+      var sizes = [], chain = Promise.resolve(), scale = null;
+      for (var i = 1; i <= n; i++) (function (num) {
+        chain = chain.then(function () { return pdf.getPage(num); }).then(function (page) {
+          var v0 = page.getViewport({ scale: 1 });
+          if (scale == null) scale = width / v0.width;
+          sizes.push({ w: Math.max(1, Math.round(v0.width * scale)), h: Math.max(1, Math.round(v0.height * scale)) });
+        });
+      })(i);
+      return chain.then(function () {
+        var totalH = sizes.reduce(function (a, s) { return a + s.h; }, 0);
+        if (width * totalH > MAX_PX) {
+          var fit = Math.floor(MAX_PX / totalH);
+          throw codedError(MSG_LONG_BIG + ' (' + n + ' / ' + Math.max(1, fit) + ')', 'LONG_TOO_BIG');
+        }
+        var c = document.createElement('canvas');
+        c.width = width; c.height = totalH;
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        var y = 0;
+        var draw = Promise.resolve();
+        for (var k = 1; k <= n; k++) (function (num, idx) {
+          draw = draw.then(function () { return pdf.getPage(num); }).then(function (page) {
+            var vp = page.getViewport({ scale: scale });
+            var tmp = document.createElement('canvas');
+            tmp.width = Math.max(1, Math.round(vp.width)); tmp.height = Math.max(1, Math.round(vp.height));
+            var tctx = tmp.getContext('2d');
+            tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, tmp.width, tmp.height);
+            return page.render({ canvasContext: tctx, viewport: vp }).promise.then(function () {
+              ctx.drawImage(tmp, 0, y, sizes[idx].w, sizes[idx].h);
+              y += sizes[idx].h;
+              tmp.width = 0; tmp.height = 0;
+              if (o.onProgress) o.onProgress((idx + 1) / n);
+            });
+          });
+        })(k, k - 1);
+        return draw.then(function () {
+          return canvasBlob(c, type, q).then(function (blob) {
+            c.width = 0; c.height = 0;
+            return { blob: blob, name: base(file.name) + '-long.' + (type === 'image/png' ? 'png' : 'jpg'), note: 'pdf-long', pages: n, w: width, h: totalH };
+          });
+        });
+      });
+    }).catch(function (e) { if (e && e.code) throw e; throw codedError(MSG_BADPDF, 'PDF_INVALID'); });
+  }
+
+  /* ---- embedded images ---- */
+  function pdfNameText(v) {
+    if (!v) return '';
+    try { return PDFLib_().PDFName.decodeText(v); } catch (e) {}
+    try { return String(v.asString ? v.asString() : v).replace(/^\//, ''); } catch (e) { return ''; }
+  }
+  function PDFLib_() { return global.PDFLib; }
+
+  var CRC_TABLE = null;
+  function crc32(buf) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = new Int32Array(256);
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        CRC_TABLE[n] = c;
+      }
+    }
+    var crc = -1;
+    for (var i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ buf[i]) & 0xFF];
+    return (crc ^ -1) >>> 0;
+  }
+
+  function pngChunk(type, data) {
+    var out = new Uint8Array(12 + data.length);
+    var dv = new DataView(out.buffer);
+    dv.setUint32(0, data.length);
+    for (var i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    out.set(data, 8);
+    var crcBuf = new Uint8Array(4 + data.length);
+    crcBuf.set(out.subarray(4, 8 + data.length));
+    dv.setUint32(8 + data.length, crc32(crcBuf));
+    return out;
+  }
+
+  function pngEncode(w, h, rgb, channels, zlib) {
+    var stride = w * channels;
+    var raw = new Uint8Array((stride + 1) * h);
+    for (var y = 0; y < h; y++) {
+      raw[y * (stride + 1)] = 0;
+      raw.set(rgb.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+    }
+    var ihdr = new Uint8Array(13);
+    var dv = new DataView(ihdr.buffer);
+    dv.setUint32(0, w); dv.setUint32(4, h);
+    ihdr[8] = 8; ihdr[9] = channels === 1 ? 0 : 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    var parts = [
+      new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', zlib(raw)),
+      pngChunk('IEND', new Uint8Array(0))
+    ];
+    var len = parts.reduce(function (a, p) { return a + p.length; }, 0);
+    var out = new Uint8Array(len), off = 0;
+    parts.forEach(function (p) { out.set(p, off); off += p.length; });
+    return out;
+  }
+
+  /* PDF's Flate images may be stored with PNG or TIFF prediction; without this
+     the pixels come out as diagonal noise. */
+  function unpredict(data, parms, colors, bpc, columns) {
+    if (!parms) return data;
+    var pred = +parms.Predictor || 1;
+    if (pred <= 1) return data;
+    var bpp = Math.max(1, Math.ceil(colors * bpc / 8));
+    var rowLen = Math.ceil(columns * colors * bpc / 8);
+    var rows = Math.floor(data.length / rowLen);
+    var out = new Uint8Array(rows * rowLen);
+    if (pred === 2) {
+      for (var r = 0; r < rows; r++) {
+        for (var i = 0; i < rowLen; i++) {
+          var left = (i >= bpp) ? out[r * rowLen + i - bpp] : 0;
+          out[r * rowLen + i] = (data[r * rowLen + i] + left) & 0xFF;
+        }
+      }
+      return out;
+    }
+    /* PNG prediction: each row starts with its filter byte. */
+    var prev = new Uint8Array(rowLen);
+    var pos = 0;
+    for (var y = 0; y < rows; y++) {
+      if (pos >= data.length) break;
+      var ft = data[pos++];
+      var row = data.subarray(pos, pos + rowLen);
+      pos += rowLen;
+      var cur = out.subarray(y * rowLen, (y + 1) * rowLen);
+      for (var x = 0; x < rowLen; x++) {
+        var a = x >= bpp ? cur[x - bpp] : 0;
+        var b = prev[x];
+        var c = x >= bpp ? prev[x - bpp] : 0;
+        var v = row[x];
+        if (ft === 1) v = v + a;
+        else if (ft === 2) v = v + b;
+        else if (ft === 3) v = v + ((a + b) >> 1);
+        else if (ft === 4) {
+          var p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+          v = v + ((pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c));
+        }
+        cur[x] = v & 0xFF;
+      }
+      prev = cur;
+    }
+    return out;
+  }
+
+  function extractImages(file, o) {
+    o = o || {};
+    var minSide = Math.max(0, +(o.minSide || 0));
+    return Promise.all([loadPdfLib(), libs.zip()]).then(function (r) {
+      /* libs.zip() resolves with the script element; the library itself lands on
+         the global, which is how the rest of this file already calls it. */
+      var PDFLib = r[0], zlib = global.fflate;
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        var ctx = doc.context;
+        var Name = PDFLib.PDFName, Dict = PDFLib.PDFDict;
+        var seen = {}, out = [], skipped = {};
+        function num(v) { try { return v == null ? 0 : +v.asNumber(); } catch (e) { return 0; } }
+        /* Names come back as "/DCTDecode" from some pdf-lib builds and as
+           "DCTDecode" from others, so the slash is stripped here rather than
+           trusting one shape. */
+        function nm(v) {
+          var t = '';
+          try { t = PDFLib.PDFName.decodeText(v); } catch (e) {}
+          if (!t) { try { t = v.asString ? v.asString() : String(v); } catch (e) { t = ''; } }
+          return String(t).replace(/^\//, '');
+        }
+        /* A resource entry is often an indirect reference, and PDFDict.lookup
+           asserts the type it finds, which throws instead of returning nothing. */
+        function resolve(v) {
+          if (!v) return null;
+          try { if (PDFLib.PDFRef && v instanceof PDFLib.PDFRef) return ctx.lookup(v); } catch (e) { return null; }
+          return v;
+        }
+        function get(d, key) { try { return resolve(d.get(Name.of(key))); } catch (e) { return null; } }
+        function arrOf(v) {
+          v = resolve(v);
+          if (!v) return [];
+          try { return v.asArray ? v.asArray().map(function (x) { return resolve(x); }) : [v]; } catch (e) { return [v]; }
+        }
+        doc.getPages().forEach(function (page, pi) {
+          var res = page.node.Resources();
+          if (!res) return;
+          var xo = get(res, 'XObject');
+          if (!xo || !xo.entries) return;
+          xo.entries().forEach(function (en) {
+            var key = en[0].asString ? en[0].asString() : String(en[0]);
+            var ref = en[1];
+            var refKey = ref && ref.toString ? ref.toString() : key;
+            if (seen[refKey]) return;
+            seen[refKey] = 1;
+            var stream = resolve(ref);
+            if (!stream || !stream.dict) return;
+            var d = stream.dict;
+            if (nm(d.get(Name.of('Subtype'))) !== 'Image') return;
+            var mask = d.get(Name.of('ImageMask'));
+            if (mask && String(mask) !== 'false') { skipped.mask = (skipped.mask || 0) + 1; return; }
+            if (d.get(Name.of('SMask')) || d.get(Name.of('Mask'))) { skipped.mask = (skipped.mask || 0) + 1; return; }
+            var w = num(d.get(Name.of('Width'))), h = num(d.get(Name.of('Height')));
+            if (!w || !h || Math.min(w, h) < minSide) { skipped.small = (skipped.small || 0) + 1; return; }
+            var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
+            var filters = arrOf(d.get(Name.of('Filter'))).map(nm);
+            var cs = nm(get(d, 'ColorSpace'));
+            if (!cs) {
+              var csArr = arrOf(d.get(Name.of('ColorSpace')));
+              if (csArr.length) cs = nm(csArr[0]);
+            }
+            var bytes = stream.contents || (stream.getContents ? stream.getContents() : null);
+            if (!bytes) { skipped.other = (skipped.other || 0) + 1; return; }
+            var label = 'p' + (pi + 1) + '-' + safeName(key.replace(/^\//, ''), 'image');
+            if (filters.length === 1 && filters[0] === 'DCTDecode' && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray' || !cs)) {
+              out.push({ name: label + '.jpg', data: bytes });
+              return;
+            }
+            /* Some writers (pdf-lib among them) store a PNG as raw pixels with no
+               filter at all, so an unfiltered image is a real case, not a corrupt one. */
+            if (!filters.length && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray' || !cs)) {
+              var chRaw = (cs === 'DeviceGray' || !cs) ? 1 : 3;
+              if (bytes.length >= w * h * chRaw) {
+                out.push({ name: label + '.png', data: pngEncode(w, h, bytes, chRaw, zlib.zlibSync) });
+                return;
+              }
+            }
+            if (filters.length === 1 && filters[0] === 'FlateDecode' && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray')) {
+              var parms = null;
+              try {
+                var dp = get(d, 'DecodeParms');
+                if (dp && dp.get) {
+                  parms = {
+                    Predictor: num(dp.get(Name.of('Predictor'))),
+                    Colors: num(dp.get(Name.of('Colors'))) || (cs === 'DeviceGray' ? 1 : 3),
+                    Columns: num(dp.get(Name.of('Columns'))) || w,
+                    BitsPerComponent: num(dp.get(Name.of('BitsPerComponent'))) || 8
+                  };
+                }
+              } catch (e) { parms = null; }
+              var raw;
+              try { raw = zlib.unzlibSync(bytes); } catch (e) {
+                if (global.FF_DEBUG) console.log('unzlib failed', e && e.message, 'fflate?', !!(zlib && zlib.unzlibSync));
+                skipped.other = (skipped.other || 0) + 1; return;
+              }
+              if (global.FF_DEBUG) console.log('inflated', raw.length, 'need', w * h * (cs === 'DeviceGray' ? 1 : 3), 'parms', JSON.stringify(parms));
+              var ch = cs === 'DeviceGray' ? 1 : 3;
+              try { raw = unpredict(raw, parms, ch, 8, w); } catch (e) { skipped.other = (skipped.other || 0) + 1; return; }
+              if (raw.length < w * h * ch) { skipped.other = (skipped.other || 0) + 1; return; }
+              out.push({ name: label + '.png', data: pngEncode(w, h, raw, ch, zlib.zlibSync) });
+              return;
+            }
+            skipped.other = (skipped.other || 0) + 1;
+          });
+        });
+        if (!out.length) {
+          var why = (skipped.mask ? 'masked ' : '') + (skipped.small ? 'tiny ' : '') + (skipped.other ? 'unsupported ' : '');
+          throw codedError('لا توجد صور قابلة للاستخراج في هذا الملف' + (why ? ' (' + why.trim() + ')' : '') + '. / No extractable images in this file' + (why ? ' (' + why.trim() + ')' : '') + '.', 'NO_IMAGES');
+        }
+        var files = out.map(function (f) { return { name: f.name, data: f.data }; });
+        if (files.length === 1) {
+          var only = files[0];
+          return { blob: new Blob([only.data], { type: /\.png$/.test(only.name) ? 'image/png' : 'image/jpeg' }), name: base(file.name) + '-' + only.name, note: 'pdf-images', count: 1, skipped: skipped };
+        }
+        return zipFiles(files).then(function (z) {
+          return { blob: z, name: base(file.name) + '-images.zip', note: 'zip-images', count: files.length, skipped: skipped };
+        });
+      });
+    }).catch(function (e) {
+      if (global.FF_DEBUG) console.log('extract images error', e && e.message);
+      throw (e && e.code) ? e : pdfLibFail(e);
+    });
   }
 
   global.FF = {
@@ -3901,7 +4339,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);

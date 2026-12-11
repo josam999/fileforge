@@ -44,6 +44,10 @@ Five tools that work on PDFs directly, in a separate section of the page:
 | مقاس الصفحة / Page size | A4, A3, A5, Letter or Legal, portrait, landscape or following each page, with an optional margin. Each page is embedded as a form XObject and scaled onto the new sheet, so text and vectors survive; pages whose own `/Rotate` is 90/180/270 are turned back correctly. |
 | إدراج صفحات / Insert pages | Insert the pages of a second PDF after any page of the first (0 puts them at the start). |
 | بيانات الملف / File details | Read and edit title, author, subject and keywords. Arabic values are stored as UTF-16 in the document information dictionary. |
+| الفهرس / Bookmarks | Lists the file's bookmarks (read through pdf.js), and writes them back with pdf-lib's low-level objects: title, page, nesting, sibling links. Saving rebuilds the outline. |
+| تقسيم حسب الفهرس / Split by bookmarks | One file per chapter, named after the bookmark, from each bookmark to the page before the next. |
+| صورة واحدة طويلة / One long image | All pages stacked into one JPG or PNG at a chosen width. Capped at about 12 megapixels so a phone keeps its memory. |
+| استخراج الصور / Extract images | Walks each page's XObject resources: JPEG passes through untouched, Flate images are inflated (with PNG and TIFF prediction handled) and re-encoded as PNG. Masked, JPEG 2000 and CCITT images are skipped and counted. |
 
 Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
 
@@ -67,6 +71,9 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 - Crop: the box is stored as a fraction of the page, so cropping an already cropped page uses the area the reader sees and never adds the offset twice. MediaBox follows CropBox because most print dialogs ignore CropBox.
 - Page size: pages keep their proportions and are never stretched, so a page with an unusual shape can leave white space on one side. A file that needs a real password cannot be resized until it is unlocked.
 - Insert pages and file details: both refuse a file that needs a password, and clearing a metadata box removes that value from the file.
+- Bookmarks: saving rewrites the whole outline, so an existing outline can come back flat or slightly rearranged even though the order follows the list. Bookmark titles are file content and are sanitised before they become ZIP entry names.
+- One long image: drawn at screen resolution, so its text is not selectable; the pixel ceiling refuses a file that would not fit rather than crashing the tab.
+- Extract images: masked images, JPEG 2000 and CCITT are left out and counted. A PDF with no images says so instead of producing an empty file.
 - Help page: a separate help.html (linked from the header) explains every tool and its limits in Arabic and English, so the home page stays light for a weak phone.
 
 

@@ -112,6 +112,9 @@
       <button class="tab" type="button" data-tool="pagesize" data-i18n="t_pagesize"></button>
       <button class="tab" type="button" data-tool="insert" data-i18n="t_insert"></button>
       <button class="tab" type="button" data-tool="meta" data-i18n="t_meta"></button>
+      <button class="tab" type="button" data-tool="bookmarks" data-i18n="t_bm"></button>
+      <button class="tab" type="button" data-tool="longimg" data-i18n="t_long"></button>
+      <button class="tab" type="button" data-tool="extract" data-i18n="t_extract"></button>
     </div>
 
     <div class="panel" data-panel="img2pdf">
@@ -404,6 +407,57 @@
         <button class="btn primary" type="button" data-run="meta" data-i18n="t_meta_run"></button>
       </div>
       <div class="tres" data-res="meta"></div>
+    </div>
+
+    <div class="panel" data-panel="bookmarks" hidden>
+      <p class="muted" data-i18n="t_bm_help"></p>
+      <button class="btn" type="button" data-pick="bookmarks" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="bookmarks"></ul>
+      <div id="bmUI" hidden>
+        <p class="sizes" id="bmStatus"></p>
+        <div id="bmList" class="bmlist"></div>
+        <div class="optrow">
+          <label for="bmTitle" data-i18n="t_bm_title"></label>
+          <input id="bmTitle" type="text" maxlength="120">
+        </div>
+        <div class="optrow">
+          <label for="bmPage" data-i18n="t_bm_page"></label>
+          <input id="bmPage" type="number" min="1" value="1" dir="ltr">
+          <button class="btn ghost small" type="button" id="bmAdd" data-i18n="t_bm_add"></button>
+        </div>
+        <button class="btn primary" type="button" id="bmRun" data-i18n="t_bm_run"></button>
+        <button class="btn" type="button" id="bmSplit" data-i18n="t_bm_split"></button>
+        <p class="sizes" data-i18n="n_pdf_bookmarks"></p>
+      </div>
+      <div class="tres" data-res="bookmarks"></div>
+    </div>
+
+    <div class="panel" data-panel="longimg" hidden>
+      <p class="muted" data-i18n="t_long_help"></p>
+      <button class="btn" type="button" data-pick="longimg" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="longimg"></ul>
+      <div class="optrow">
+        <label for="tLongW" data-i18n="t_long_width"></label>
+        <select id="tLongW"><option value="600">600</option><option value="900" selected>900</option><option value="1400">1400</option></select>
+      </div>
+      <div class="optrow">
+        <label for="tLongFmt" data-i18n="t_long_format"></label>
+        <select id="tLongFmt"><option value="jpg">JPG</option><option value="png">PNG</option></select>
+      </div>
+      <button class="btn primary" type="button" data-run="longimg" data-i18n="t_long_run"></button>
+      <div class="tres" data-res="longimg"></div>
+    </div>
+
+    <div class="panel" data-panel="extract" hidden>
+      <p class="muted" data-i18n="t_extract_help"></p>
+      <button class="btn" type="button" data-pick="extract" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="extract"></ul>
+      <div class="optrow">
+        <label for="tExtractMin" data-i18n="t_extract_min"></label>
+        <select id="tExtractMin"><option value="0" data-i18n="t_extract_any"></option><option value="64" selected>64</option><option value="200">200</option><option value="500">500</option></select>
+      </div>
+      <button class="btn primary" type="button" data-run="extract" data-i18n="t_extract_run"></button>
+      <div class="tres" data-res="extract"></div>
     </div>
     <input id="toolFile" type="file" multiple hidden>
     <input id="toolFile2" type="file" accept="application/pdf,.pdf" hidden>
