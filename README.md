@@ -31,7 +31,7 @@ Five tools that work on PDFs directly, in a separate section of the page:
 |---|---|
 | صور إلى PDF / Images to PDF | Pick several images, see the order they will appear, reorder or remove them, choose image quality, get one PDF. One image per page. |
 | دمج PDF / Merge | Add several PDFs, put them in the order you want, get one file. Text from normal PDFs stays selectable. |
-| تقسيم PDF / Split | Type page ranges (1-3,5,8) or take one file per page. More than one output arrives as a ZIP. |
+| تقسيم PDF / Split | Type page ranges (1-3,5,8) to take those pages into one file, tick "one file per range" to get a separate file for each range, or take one file per page. More than one output arrives as a ZIP. |
 | ضغط PDF / Compress | Redraws the pages as images at a chosen quality (30-90). Always shows the size before and after. |
 | حماية بكلمة سر / Password protect | Type a password; the new PDF asks for it when opened. Real encryption, done in the browser: AES-256 by default, RC4-128 if you need a very old reader. |
 | إزالة كلمة السر / Remove password | Type the password you already know and get an unlocked copy. |
@@ -40,6 +40,10 @@ Five tools that work on PDFs directly, in a separate section of the page:
 | ترتيب الصفحات / Organize pages | See every page as a thumbnail, delete it, rotate it 90 degrees either way, or drag it to a new position, then download the new PDF. Thumbnails are drawn only as they scroll into view. |
 | التوقيع على PDF / Sign a PDF | Type your name and pick one of three styles, or draw with a finger or mouse. The page preview shows the signature box: drag it to move it, drag the blue dot to resize it, change pages with the buttons. Arabic names are drawn on a canvas so they shape and join correctly; the signature is a transparent PNG placed on the page at its own proportions (never stretched). |
 | تعبئة نماذج PDF / Fill PDF forms | Reads the real AcroForm fields and shows each one as an input: text, multiline text, checkbox, radio, dropdown, list. Values are written with pdf-lib, the form is flattened, and the filled copy downloads. A file with no fields says so plainly in Arabic and English instead of producing an empty copy. |
+| قص الصفحات / Crop pages | Drag a box over the part of the page to keep, then crop the page on screen or every page. CropBox and MediaBox move together, so print dialogs agree with the screen; the content stream is untouched, so text stays selectable and the file shrinks. |
+| مقاس الصفحة / Page size | A4, A3, A5, Letter or Legal, portrait, landscape or following each page, with an optional margin. Each page is embedded as a form XObject and scaled onto the new sheet, so text and vectors survive; pages whose own `/Rotate` is 90/180/270 are turned back correctly. |
+| إدراج صفحات / Insert pages | Insert the pages of a second PDF after any page of the first (0 puts them at the start). |
+| بيانات الملف / File details | Read and edit title, author, subject and keywords. Arabic values are stored as UTF-16 in the document information dictionary. |
 
 Compress measured on real files: the user's scanned PDF went from 495.4 KB to 236.8 KB (52% smaller); a small 2-page Arabic text PDF went from 26.0 KB to 41.0 KB (58% bigger). It wins on scans and loses on small text PDFs, and the page says so instead of promising a reduction.
 
@@ -60,6 +64,9 @@ Encrypted PDFs (the user's own book is one: RC4, copy disabled) are decrypted by
 - Sign a PDF: the signature is an image on the page, so every viewer shows it, but it is not a certified digital signature and it does not protect the file from edits. Typed Arabic signatures wait for the Tajawal font before measuring the canvas, otherwise the last letter is clipped (found and fixed while testing).
 - Fill PDF forms: PDF form fields cannot carry shaped Arabic. English values go into the real fields; Arabic values are drawn over the field as an image and the form is flattened, so the fields cannot be edited afterwards. Fields drawn inside a scanned page or an image cannot be filled. pdf-lib's flatten leaves the output with a few invalid cross-reference entries that poppler reports as syntax errors while still rendering every page correctly; qpdf checks the same file and finds no syntax or stream errors, and pdf.js/Chrome open it normally.
 - Encrypted PDFs (owner password, empty user password: the common case for scans bought or downloaded from a site): every pdf-lib tool used to load the file with pdf-lib's ignoreEncryption and save it again, which copied encrypted bytes as they were and produced a corrupt file, and the page count came back wrong. Files are now detected as encrypted on load and decrypted in the browser with the empty user password before any editing, so numbering, watermark, signing and form filling work and the output is a normal unencrypted PDF. A file that needs a real user password is refused with a bilingual message that points to the Remove password tool, and a document that cannot be parsed is refused instead of reporting one page. Found on the user's own 277-page scan (RC4, no-print/no-copy), which reported one page and ignored numbering and watermarks.
+- Crop: the box is stored as a fraction of the page, so cropping an already cropped page uses the area the reader sees and never adds the offset twice. MediaBox follows CropBox because most print dialogs ignore CropBox.
+- Page size: pages keep their proportions and are never stretched, so a page with an unusual shape can leave white space on one side. A file that needs a real password cannot be resized until it is unlocked.
+- Insert pages and file details: both refuse a file that needs a password, and clearing a metadata box removes that value from the file.
 - Help page: a separate help.html (linked from the header) explains every tool and its limits in Arabic and English, so the home page stays light for a weak phone.
 
 

@@ -1,0 +1,12 @@
+{
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  },
+  "private": true,
+  "description": "FileForge: browser-only file converter. Test harness only; the site itself has no build step.",
+  "scripts": {
+    "test:matrix": "python3 -m http.server 8123 & sleep 1; node tests/run.js tests/jobs.json; kill %1",
+    "test:tools": "python3 -m http.server 8123 & sleep 1; node tests/tools.js; kill %1",
+    "test:ui": "python3 -m http.server 8123 & sleep 1; node tests/ui.js; kill %1"
+  }
+}

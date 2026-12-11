@@ -1,0 +1,71 @@
+// End-to-end: loads the real page, drives the new tools through the real UI.
+const puppeteer = require('puppeteer-core');
+const fs = require('fs');
+
+(async () => {
+  const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', e => errs.push('PAGEERR ' + e.message));
+  p.on('console', m => { if (m.type() === 'error') errs.push('CONSOLE ' + m.text()); });
+  await p.goto('http://localhost:8123/index.html', { waitUntil: 'networkidle2' });
+
+  const out = [];
+  async function pick(sel, files) {
+    await p.evaluate(async (sel, files) => {
+      const dt = new DataTransfer();
+      for (const n of files) dt.items.add(new File([await (await fetch('/tests/samples/' + n)).blob()], n));
+      const el = document.querySelector(sel);
+      el.files = dt.files;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, sel, files);
+  }
+  async function click(sel) {
+    await p.evaluate(s => document.querySelector(s).click(), sel);
+  }
+  async function waitResult(tool, ms = 20000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      const r = await p.evaluate(tool => {
+        const box = document.querySelector('[data-res="' + tool + '"]');
+        if (!box) return null;
+        const a = box.querySelector('a[download]');
+        const bad = box.querySelector('.bad');
+        return { name: a ? a.getAttribute('download') : null, href: a ? a.href : null, bad: bad ? bad.textContent : null };
+      }, tool);
+      if (r && r.bad) return { fail: r.bad };
+      if (r && r.href) return { ok: r.name };
+      await new Promise(res => setTimeout(res, 250));
+    }
+    return { fail: 'timeout' };
+  }
+
+  async function runTool(tab, tool, files, extra) {
+    await p.evaluate(t => document.querySelector('.tab[data-tool="' + t + '"]').click(), tab);
+    await pick('#toolFile', files);
+    if (extra) await extra();
+    await click('[data-run="' + tool + '"]');
+    const r = await waitResult(tool);
+    out.push({ tool, files: files.join('+'), ...r });
+  }
+
+  await runTool('crop', 'crop', ['ar-img.pdf']);
+  await runTool('pagesize', 'pagesize', ['ar-img.pdf']);
+  await runTool('insert', 'insert', ['ar-img.pdf'], async () => {
+    await pick('#toolFile2', ['en-chrome.pdf']);
+  });
+  await runTool('meta', 'meta', ['ar-img.pdf']);
+  // split with per-range
+  await p.evaluate(() => {
+    document.querySelector('.tab[data-tool="split"]').click();
+    document.querySelector('#tPerRange').checked = true;
+    document.querySelector('#tRanges').value = '1,2';
+  });
+  await pick('#toolFile', ['ar-img.pdf']);
+  await click('[data-run="split"]');
+  out.push({ tool: 'split-perrange', ...(await waitResult('split')) });
+
+  console.log(JSON.stringify(out, null, 1));
+  console.log('ERRORS:', errs.length ? errs.join('\n') : 'none');
+  await b.close();
+})();

@@ -106,6 +106,13 @@
       <button class="tab" type="button" data-tool="sign" data-i18n="t_sign"></button>
       <button class="tab" type="button" data-tool="forms" data-i18n="t_forms"></button>
     </div>
+    <h3 class="moreh" data-i18n="t_more"></h3>
+    <div class="tabs more" role="group" aria-label="More PDF tools">
+      <button class="tab" type="button" data-tool="crop" data-i18n="t_crop"></button>
+      <button class="tab" type="button" data-tool="pagesize" data-i18n="t_pagesize"></button>
+      <button class="tab" type="button" data-tool="insert" data-i18n="t_insert"></button>
+      <button class="tab" type="button" data-tool="meta" data-i18n="t_meta"></button>
+    </div>
 
     <div class="panel" data-panel="img2pdf">
       <p class="muted" data-i18n="t_img2pdf_help"></p>
@@ -136,6 +143,7 @@
         <input id="tRanges" type="text" inputmode="numeric" placeholder="1-3,5,8">
       </div>
       <label class="check"><input type="checkbox" id="tPerPage"> <span data-i18n="t_perPage"></span></label>
+      <label class="check"><input type="checkbox" id="tPerRange"> <span data-i18n="t_perRange"></span></label>
       <button class="btn primary" type="button" data-run="split" data-i18n="t_splitRun"></button>
       <div class="tres" data-res="split"></div>
     </div>
@@ -262,6 +270,18 @@
           </div>
         </div>
         <p class="sizes" data-i18n="t_sig_hint"></p>
+        <div class="optrow">
+          <label for="sigApply" data-i18n="t_sig_apply"></label>
+          <select id="sigApply">
+            <option value="one" data-i18n="t_sig_apply_one"></option>
+            <option value="all" data-i18n="t_sig_apply_all"></option>
+            <option value="range" data-i18n="t_sig_apply_range"></option>
+          </select>
+        </div>
+        <div class="optrow" id="sigRangeRow" hidden>
+          <label for="sigRange" data-i18n="t_ranges"></label>
+          <input id="sigRange" type="text" inputmode="numeric" placeholder="1-3,5">
+        </div>
         <div class="sigtabs">
           <button class="tab on" type="button" id="sigModeType" data-i18n="t_sig_type"></button>
           <button class="tab" type="button" id="sigModeDraw" data-i18n="t_sig_draw"></button>
@@ -298,7 +318,95 @@
       </div>
       <div class="tres" data-res="forms"></div>
     </div>
+
+    <div class="panel" data-panel="crop" hidden>
+      <p class="muted" data-i18n="t_crop_help"></p>
+      <button class="btn" type="button" data-pick="crop" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="crop"></ul>
+      <div id="cropUI" hidden>
+        <div class="sigbar">
+          <button class="btn ghost small" type="button" id="cropPrev" data-i18n="t_prev"></button>
+          <span class="sizes" id="cropPageLbl"></span>
+          <button class="btn ghost small" type="button" id="cropNext" data-i18n="t_next"></button>
+        </div>
+        <div class="sigstage" id="cropStage">
+          <img id="cropPageImg" alt="">
+          <div class="sigbox" id="cropBox">
+            <span class="siggrip tl" id="cropGripTL"></span>
+            <span class="siggrip" id="cropGrip"></span>
+          </div>
+        </div>
+        <p class="sizes" id="cropInfo"></p>
+        <p class="sizes" data-i18n="t_crop_hint"></p>
+        <label class="check"><input type="checkbox" id="cropAll" checked> <span data-i18n="t_crop_all"></span></label>
+        <button class="btn primary" type="button" data-run="crop" data-i18n="t_crop_run"></button>
+        <div class="tres" data-res="crop"></div>
+      </div>
+    </div>
+
+    <div class="panel" data-panel="pagesize" hidden>
+      <p class="muted" data-i18n="t_pagesize_help"></p>
+      <button class="btn" type="button" data-pick="pagesize" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="pagesize"></ul>
+      <div class="optrow">
+        <label for="tPaper" data-i18n="t_paper"></label>
+        <select id="tPaper">
+          <option value="a4">A4</option>
+          <option value="a3">A3</option>
+          <option value="a5">A5</option>
+          <option value="letter">Letter</option>
+          <option value="legal">Legal</option>
+        </select>
+      </div>
+      <div class="optrow">
+        <label for="tOrient" data-i18n="t_orient"></label>
+        <select id="tOrient">
+          <option value="auto" data-i18n="t_orient_auto"></option>
+          <option value="portrait" data-i18n="t_orient_portrait"></option>
+          <option value="landscape" data-i18n="t_orient_landscape"></option>
+        </select>
+      </div>
+      <div class="optrow">
+        <label for="tMargin" data-i18n="t_margin"></label>
+        <select id="tMargin">
+          <option value="0" data-i18n="t_margin_none"></option>
+          <option value="18">6 mm</option>
+          <option value="36">12 mm</option>
+        </select>
+      </div>
+      <button class="btn primary" type="button" data-run="pagesize" data-i18n="t_pagesize_run"></button>
+      <div class="tres" data-res="pagesize"></div>
+    </div>
+
+    <div class="panel" data-panel="insert" hidden>
+      <p class="muted" data-i18n="t_insert_help"></p>
+      <button class="btn" type="button" data-pick="insert" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="insert"></ul>
+      <button class="btn" type="button" id="insertPick" data-i18n="t_insert_pick"></button>
+      <p class="sizes" id="insertName"></p>
+      <div class="optrow">
+        <label for="tInsertAfter" data-i18n="t_insert_after"></label>
+        <input id="tInsertAfter" type="number" min="0" max="9999" value="1" dir="ltr">
+      </div>
+      <button class="btn primary" type="button" data-run="insert" data-i18n="t_insert_run"></button>
+      <div class="tres" data-res="insert"></div>
+    </div>
+
+    <div class="panel" data-panel="meta" hidden>
+      <p class="muted" data-i18n="t_meta_help"></p>
+      <button class="btn" type="button" data-pick="meta" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="meta"></ul>
+      <div id="metaUI" hidden>
+        <div class="optrow"><label for="tMetaTitle" data-i18n="t_meta_title"></label><input id="tMetaTitle" type="text"></div>
+        <div class="optrow"><label for="tMetaAuthor" data-i18n="t_meta_author"></label><input id="tMetaAuthor" type="text"></div>
+        <div class="optrow"><label for="tMetaSubject" data-i18n="t_meta_subject"></label><input id="tMetaSubject" type="text"></div>
+        <div class="optrow"><label for="tMetaKeywords" data-i18n="t_meta_keywords"></label><input id="tMetaKeywords" type="text"></div>
+        <button class="btn primary" type="button" data-run="meta" data-i18n="t_meta_run"></button>
+      </div>
+      <div class="tres" data-res="meta"></div>
+    </div>
     <input id="toolFile" type="file" multiple hidden>
+    <input id="toolFile2" type="file" accept="application/pdf,.pdf" hidden>
   </section>
 
   <section class="card arnote" id="arNote">

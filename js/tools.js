@@ -4,7 +4,7 @@
   function curLang() { return document.documentElement.lang === 'en' ? 'en' : 'ar'; }
   function t(k) { var d = T[curLang()] || T.ar || {}; return d[k] != null ? d[k] : (T.ar && T.ar[k]) || k; }
 
-  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [], sign: [], forms: [] };
+  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [], sign: [], forms: [], crop: [], pagesize: [], insert: [], meta: [] };
   var current = 'img2pdf';
   var input = document.getElementById('toolFile');
   var root = document.getElementById('pdfTools');
@@ -55,11 +55,13 @@
       var good = tool === 'img2pdf' ? isImg(f) : isPdf(f);
       (good ? ok : bad).push(f);
     });
-    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark' || tool === 'sign' || tool === 'forms') state[tool] = ok.slice(0, 1);
+    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark' || tool === 'sign' || tool === 'forms' || tool === 'crop' || tool === 'pagesize' || tool === 'insert' || tool === 'meta') state[tool] = ok.slice(0, 1);
     else state[tool] = state[tool].concat(ok);
     render(tool);
     if (tool === 'sign') { note('sign', '', ''); signLoad(state.sign[0]); }
     if (tool === 'forms') { note('forms', '', ''); formsLoad(state.forms[0]); }
+    if (tool === 'crop') { note('crop', '', ''); cropLoad(state.crop[0]); }
+    if (tool === 'meta') { note('meta', '', ''); metaLoad(state.meta[0]); }
     if (tool === 'organize') {
       if (state.organize.length) orgLoad(state.organize[0]);
       else orgReset();
@@ -196,7 +198,8 @@
         var perPage = document.getElementById('tPerPage').checked;
         var ranges = document.getElementById('tRanges').value;
         if (!perPage && !ranges.trim()) { btn.disabled = false; note(tool, t('t_norange'), 'bad'); return; }
-        job = FF.tools.splitPdf(files[0], { perPage: perPage, ranges: ranges, onProgress: p });
+        var perRange = document.getElementById('tPerRange').checked;
+        job = FF.tools.splitPdf(files[0], { perPage: perPage, perRange: perRange, ranges: ranges, onProgress: p });
       } else if (tool === 'organize') {
         if (!org.items.length) { btn.disabled = false; note(tool, t('t_needfiles'), 'bad'); return; }
         job = FF.tools.organizePdf(files[0], {
@@ -228,6 +231,29 @@
           opacity: (+document.getElementById('tWmOpacity').value || 18) / 100,
           size: +document.getElementById('tWmSize').value || 48,
           onProgress: p
+        });
+      } else if (tool === 'crop') {
+        var cropAll = document.getElementById('cropAll').checked;
+        job = FF.tools.cropPdf(files[0], { rect: CR.frac, pages: cropAll ? null : [CR.page + 1], onProgress: p });
+      } else if (tool === 'pagesize') {
+        job = FF.tools.resizePdf(files[0], {
+          paper: document.getElementById('tPaper').value,
+          orient: document.getElementById('tOrient').value,
+          margin: +document.getElementById('tMargin').value || 0,
+          onProgress: p
+        });
+      } else if (tool === 'insert') {
+        if (!insertOther) { btn.disabled = false; note('insert', t('t_need_other'), 'bad'); return; }
+        job = FF.tools.insertPages(files[0], insertOther, {
+          after: +document.getElementById('tInsertAfter').value || 0,
+          onProgress: p
+        });
+      } else if (tool === 'meta') {
+        job = FF.tools.setMeta(files[0], {
+          title: document.getElementById('tMetaTitle').value,
+          author: document.getElementById('tMetaAuthor').value,
+          subject: document.getElementById('tMetaSubject').value,
+          keywords: document.getElementById('tMetaKeywords').value
         });
       } else {
         job = FF.tools.compressPdf(files[0], {
@@ -276,6 +302,26 @@
           extra = document.createElement('div');
           extra.className = 'sizes';
           extra.textContent = (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_watermark');
+        } else if (r.note === 'pdf-cropped') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = t('n_pdf_cropped') + ' ' + t(document.getElementById('cropAll').checked ? 'n_crop_all' : 'n_crop_one');
+        } else if (r.note === 'pdf-paper') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_paper');
+        } else if (r.note === 'pdf-inserted') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = (r.inserted || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_inserted');
+        } else if (r.note === 'pdf-meta') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = t('n_pdf_meta');
+        } else if (r.note === 'zip-ranges') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = (r.files || 0) + ' \u00b7 ' + t('n_split_ranges');
         } else if (r.note === 'enc-raster' || r.enc) {
           extra = document.createElement('div');
           extra.className = 'sizes';
@@ -455,11 +501,11 @@
     orgCount();
   }
 
-  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark', 'sign', 'forms'].forEach(render);
+  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark', 'sign', 'forms', 'crop', 'pagesize', 'insert', 'meta'].forEach(render);
 
   var lb = document.getElementById('langBtn');
   if (lb) lb.addEventListener('click', function () {
-    setTimeout(function () { ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark'].forEach(render); }, 0);
+    setTimeout(function () { ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark', 'crop', 'pagesize', 'insert', 'meta'].forEach(render); }, 0);
   });
 
   /* ---------- sign PDF ---------- */
@@ -678,10 +724,26 @@
     if (!SG.png) { note('sign', t('t_need_sign'), 'bad'); return; }
     signRun.disabled = true;
     var p = prog('sign');
-    FF.tools.signPdf(SG.file, { png: SG.png, page: SG.page, rect: SG.frac }).then(function (r) {
+    var opts = { png: SG.png, page: SG.page, rect: SG.frac };
+    var applyEl = document.getElementById('sigApply');
+    var mode = applyEl ? applyEl.value : 'one';
+    if (mode === 'all') {
+      var allPages = [];
+      for (var si = 0; si < SG.pages; si++) allPages.push(si);
+      opts.pages = allPages;
+    } else if (mode === 'range') {
+      var txt = (document.getElementById('sigRange').value || '').trim();
+      if (!txt) { signRun.disabled = false; note('sign', t('t_norange'), 'bad'); return; }
+      try {
+        opts.pages = FF.tools.parseRangeGroups(txt, SG.pages).reduce(function (acc, g) { return acc.concat(g); }, [])
+          .map(function (p) { return p - 1; });
+      } catch (e) { signRun.disabled = false; note('sign', e.message, 'bad'); return; }
+    }
+    FF.tools.signPdf(SG.file, opts).then(function (r) {
       var extra = document.createElement('div');
       extra.className = 'sizes';
-      extra.textContent = t('t_page') + ' ' + r.page + ' / ' + r.pages + ' \u00b7 ' + t('n_pdf_signed');
+      extra.textContent = (r.signed > 1 ? r.signed + ' ' + t('t_pages') + ' \u00b7 ' : t('t_page') + ' ' + r.page + ' / ' + r.pages + ' \u00b7 ')
+        + (r.signed > 1 ? t('n_pdf_signed_pages') : t('n_pdf_signed'));
       showResult('sign', r, extra);
     }).catch(function (e) { fail('sign', e); }).then(function () { signRun.disabled = false; });
   });
@@ -762,4 +824,137 @@
       showResult('forms', r, extra);
     }).catch(function (e) { fail('forms', e); }).then(function () { formsRun.disabled = false; });
   });
+
+  /* ---------- crop PDF ---------- */
+  var CR = { file: null, page: 0, pages: 1, frac: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } };
+
+  function cropLoad(file) {
+    if (!file) return;
+    CR.file = file; CR.page = 0;
+    CR.frac = { x: 0.05, y: 0.05, w: 0.9, h: 0.9 };
+    document.getElementById('cropUI').hidden = false;
+    cropRender(0);
+  }
+
+  function cropRender(page) {
+    if (!CR.file) return;
+    var img = document.getElementById('cropPageImg');
+    FF.tools.pagePreview(CR.file, page, 620).then(function (pv) {
+      CR.page = pv.page - 1; CR.pages = pv.pages;
+      img.src = pv.dataUrl;
+      document.getElementById('cropPageLbl').textContent = t('t_page') + ' ' + pv.page + ' / ' + pv.pages;
+      document.getElementById('cropPrev').disabled = pv.page <= 1;
+      document.getElementById('cropNext').disabled = pv.page >= pv.pages;
+      var go = function () { cropPlace(); };
+      if (img.complete && img.naturalWidth) go(); else img.onload = go;
+    }).catch(function (e) { fail('crop', e); });
+  }
+
+  function cropPlace() {
+    var stage = document.getElementById('cropStage'), box = document.getElementById('cropBox');
+    var img = document.getElementById('cropPageImg');
+    if (!stage || !box || !img) return;
+    var W = stage.clientWidth, H = img.clientHeight;
+    if (!W || !H) return;
+    box.hidden = false;
+    box.style.left = Math.round(CR.frac.x * W) + 'px';
+    box.style.top = Math.round(CR.frac.y * H) + 'px';
+    box.style.width = Math.round(CR.frac.w * W) + 'px';
+    box.style.height = Math.round(CR.frac.h * H) + 'px';
+    var info = document.getElementById('cropInfo');
+    if (info) {
+      info.textContent = Math.round(CR.frac.w * 100) + '% \u00d7 ' + Math.round(CR.frac.h * 100) + '%';
+      info.setAttribute('dir', 'ltr');
+    }
+  }
+
+  (function () {
+    var stage = document.getElementById('cropStage'), box = document.getElementById('cropBox');
+    var gripBR = document.getElementById('cropGrip'), gripTL = document.getElementById('cropGripTL');
+    if (!stage || !box || !gripBR) return;
+    var drag = null;
+    function start(mode, e) {
+      drag = { mode: mode, x: e.clientX, y: e.clientY, r: { x: CR.frac.x, y: CR.frac.y, w: CR.frac.w, h: CR.frac.h } };
+      e.preventDefault();
+    }
+    box.addEventListener('pointerdown', function (e) {
+      if (e.target === gripBR || e.target === gripTL) return;
+      start('move', e);
+      try { box.setPointerCapture(e.pointerId); } catch (er) {}
+    });
+    gripBR.addEventListener('pointerdown', function (e) {
+      start('br', e);
+      try { gripBR.setPointerCapture(e.pointerId); } catch (er) {}
+      e.stopPropagation();
+    });
+    if (gripTL) gripTL.addEventListener('pointerdown', function (e) {
+      start('tl', e);
+      try { gripTL.setPointerCapture(e.pointerId); } catch (er) {}
+      e.stopPropagation();
+    });
+    window.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var img = document.getElementById('cropPageImg');
+      var W = stage.clientWidth, H = img.clientHeight;
+      if (!W || !H) return;
+      var dx = (e.clientX - drag.x) / W, dy = (e.clientY - drag.y) / H;
+      var r = { x: drag.r.x, y: drag.r.y, w: drag.r.w, h: drag.r.h };
+      var MIN = 0.05;
+      if (drag.mode === 'move') {
+        r.x = Math.max(0, Math.min(1 - r.w, r.x + dx));
+        r.y = Math.max(0, Math.min(1 - r.h, r.y + dy));
+      } else if (drag.mode === 'br') {
+        r.w = Math.max(MIN, Math.min(1 - r.x, r.w + dx));
+        r.h = Math.max(MIN, Math.min(1 - r.y, r.h + dy));
+      } else {
+        var nx = Math.max(0, Math.min(r.x + r.w - MIN, r.x + dx));
+        var ny = Math.max(0, Math.min(r.y + r.h - MIN, r.y + dy));
+        r.w = r.x + r.w - nx; r.h = r.y + r.h - ny; r.x = nx; r.y = ny;
+      }
+      CR.frac = r;
+      cropPlace();
+      e.preventDefault();
+    });
+    window.addEventListener('pointerup', function () { drag = null; });
+    window.addEventListener('pointercancel', function () { drag = null; });
+    var cPrev = document.getElementById('cropPrev'), cNext = document.getElementById('cropNext');
+    if (cPrev) cPrev.addEventListener('click', function () { cropRender(Math.max(0, CR.page - 1)); });
+    if (cNext) cNext.addEventListener('click', function () { cropRender(Math.min(CR.pages - 1, CR.page + 1)); });
+  })();
+
+  /* ---------- insert pages: the second file ---------- */
+  var insertOther = null;
+  var input2 = document.getElementById('toolFile2');
+  var insertPick = document.getElementById('insertPick');
+  if (insertPick && input2) insertPick.addEventListener('click', function () { input2.value = ''; input2.click(); });
+  if (input2) input2.addEventListener('change', function () {
+    var f = (input2.files || [])[0];
+    if (!f) return;
+    if (!isPdf(f)) { note('insert', t('t_badtype'), 'bad'); return; }
+    insertOther = f;
+    var lbl = document.getElementById('insertName');
+    if (lbl) { lbl.textContent = f.name + ' \u00b7 ' + fmt(f.size); lbl.setAttribute('dir', 'ltr'); }
+  });
+
+  /* ---------- file details (metadata) ---------- */
+  function metaLoad(file) {
+    if (!file) return;
+    var ui = document.getElementById('metaUI');
+    if (!ui) return;
+    ui.hidden = true;
+    FF.tools.getMeta(file).then(function (m) {
+      document.getElementById('tMetaTitle').value = m.title || '';
+      document.getElementById('tMetaAuthor').value = m.author || '';
+      document.getElementById('tMetaSubject').value = m.subject || '';
+      document.getElementById('tMetaKeywords').value = m.keywords || '';
+      ui.hidden = false;
+    }).catch(function (e) { fail('meta', e); });
+  }
+
+  /* ---------- signature: which pages ---------- */
+  (function () {
+    var sel = document.getElementById('sigApply'), row = document.getElementById('sigRangeRow');
+    if (!sel || !row) return;
+    sel.addEventListener('change', function () { row.hidden = sel.value !== 'range'; });
+  })();
 })();

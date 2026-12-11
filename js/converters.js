@@ -2553,6 +2553,7 @@
       return loadPdfDoc(PDFLib, file).then(function (src) {
         var n = src.getPageCount();
         if (!n) throw codedError(MSG_BADPDF, 'PDF_INVALID');
+        if (!o.perPage && o.perRange) return splitByGroups(file, src, PDFLib, parseRangeGroups(o.ranges, n), o);
         var idx = o.perPage ? (function () { var a = []; for (var p = 0; p < n; p++) a.push(p); return a; })()
           : parseRanges(o.ranges, n).map(function (x) { return x - 1; });
 
@@ -2889,21 +2890,29 @@
       var PDFLib = r[0];
       return pdfPagesReady(PDFLib, file).then(function (doc) {
         var pages = doc.getPages();
-        var page = pages[Math.max(0, Math.min(pages.length - 1, o.page || 0))];
+        /* o.pages signs several pages with the same placement; without it the
+           tool signs the one page that is on screen. */
+        var want = (o.pages && o.pages.length)
+          ? o.pages.map(function (i) { return Math.round(+i); }).filter(function (i) { return i >= 0 && i < pages.length; })
+          : [Math.max(0, Math.min(pages.length - 1, o.page || 0))];
+        if (!want.length) want = [Math.max(0, Math.min(pages.length - 1, o.page || 0))];
         return doc.embedPng(new Uint8Array(o.png)).then(function (img) {
-          var pw = page.getWidth(), ph = page.getHeight();
           var rect = o.rect || { x: 0.6, y: 0.75, w: 0.25, h: 0.08 };
-          var boxW = rect.w * pw, boxH = rect.h * ph;
           // Keep the signature's own proportions inside the chosen box, centred, so it is never stretched.
           var ar = (img.width && img.height) ? img.width / img.height : 4;
-          var w = boxW, h = w / ar;
-          if (h > boxH) { h = boxH; w = h * ar; }
-          var x = rect.x * pw + (boxW - w) / 2;
-          var y = ph - (rect.y * ph) - boxH + (boxH - h) / 2;
-          page.drawImage(img, { x: x, y: y, width: w, height: h });
+          want.forEach(function (idx) {
+            var page = pages[idx];
+            var pw = page.getWidth(), ph = page.getHeight();
+            var boxW = rect.w * pw, boxH = rect.h * ph;
+            var w = boxW, h = w / ar;
+            if (h > boxH) { h = boxH; w = h * ar; }
+            var x = rect.x * pw + (boxW - w) / 2;
+            var y = ph - (rect.y * ph) - boxH + (boxH - h) / 2;
+            page.drawImage(img, { x: x, y: y, width: w, height: h });
+          });
           return doc.save().then(function (bytes) {
             var blob = blobOf(bytes, 'application/pdf');
-            return { blob: blob, name: base(file.name) + '-signed.pdf', note: 'pdf-signed', pages: pages.length, page: (o.page || 0) + 1, after: blob.size, before: file.size };
+            return { blob: blob, name: base(file.name) + '-signed.pdf', note: 'pdf-signed', pages: pages.length, signed: want.length, page: want[0] + 1, after: blob.size, before: file.size };
           });
         });
       });
@@ -3632,6 +3641,249 @@
   var ALIASES = { jpeg: 'jpg', htm: 'html', markdown: 'md', text: 'txt' };
   function norm(e) { return ALIASES[e] || e; }
 
+  /* ================= Added PDF tools =================
+     crop, paper size, insert pages, metadata, and one file per page range.
+     Everything here keeps the page's own content stream (no rasterising), so
+     text stays selectable and Arabic keeps its shaping. */
+
+  var MSG_CROP_SMALL = 'منطقة القص صغيرة جدًا. اسحب المربع ليغطي ما تريد الاحتفاظ به. / The crop area is too small. Drag the box to cover what you want to keep.';
+  var MSG_NEED_OTHER = 'أضف الملف الثاني أولًا. / Add the second file first.';
+  var MSG_NO_META = 'لم تُكتب أي قيمة، فلا يوجد ما يُحفظ. / Nothing was typed, so there is nothing to save.';
+
+  function clampFrac(v) { var n = +v; if (!isFinite(n)) return 0; return Math.max(0, Math.min(1, n)); }
+
+  function cropPdf(file, o) {
+    o = o || {};
+    var r0 = o.rect || {};
+    var rect = { x: clampFrac(r0.x), y: clampFrac(r0.y), w: clampFrac(r0.w), h: clampFrac(r0.h) };
+    if (rect.w < 0.02 || rect.h < 0.02) return Promise.reject(codedError(MSG_CROP_SMALL, 'CROP_SMALL'));
+    if (rect.x + rect.w > 1) rect.w = 1 - rect.x;
+    if (rect.y + rect.h > 1) rect.h = 1 - rect.y;
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        var pages = doc.getPages();
+        var want = (o.pages && o.pages.length)
+          ? o.pages.map(function (p) { return Math.round(+p) - 1; }).filter(function (i) { return i >= 0 && i < pages.length; })
+          : pages.map(function (_, i) { return i; });
+        if (!want.length) throw codedError(MSG_CROP_SMALL, 'CROP_SMALL');
+        want.forEach(function (i) {
+          var page = pages[i];
+          /* Crop from the area the reader already sees, so cropping a page that
+             was cropped before does not add the offset twice. */
+          var base = page.getCropBox();
+          if (!(base && base.width > 0 && base.height > 0)) base = page.getMediaBox();
+          var w = Math.max(1, rect.w * base.width), h = Math.max(1, rect.h * base.height);
+          var x = base.x + rect.x * base.width;
+          var y = base.y + (1 - rect.y - rect.h) * base.height;
+          page.setCropBox(x, y, w, h);
+          /* Print dialogs and some viewers only honour MediaBox, so it follows the
+             crop box. The content stream is untouched: text stays selectable. */
+          page.setMediaBox(x, y, w, h);
+        });
+        return doc.save().then(function (bytes) {
+          var blob = blobOf(bytes, 'application/pdf');
+          return { blob: blob, name: base(file.name) + '-cropped.pdf', note: 'pdf-cropped', pages: want.length, total: pages.length, after: blob.size, before: file.size };
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  var PAPERS = { a4: [595.28, 841.89], a3: [841.89, 1190.55], a5: [419.53, 595.28], letter: [612, 792], legal: [612, 1008] };
+
+  function paperSize(name, orient, vw, vh) {
+    var p = PAPERS[name] || PAPERS.a4;
+    var portrait = p[0] <= p[1] ? [p[0], p[1]] : [p[1], p[0]];
+    var land = [portrait[1], portrait[0]];
+    if (orient === 'portrait') return portrait;
+    if (orient === 'landscape') return land;
+    return vw > vh ? land : portrait;
+  }
+
+  function resizePdf(file, o) {
+    o = o || {};
+    var name = o.paper || 'a4';
+    var orient = o.orient || 'auto';
+    var margin = Math.max(0, Math.min(72, o.margin == null ? 0 : +o.margin));
+    var mode = o.mode === 'paper' ? 'paper' : 'fit';
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (src) {
+        return PDFLib.PDFDocument.create().then(function (out) {
+          var pages = src.getPages();
+          var chain = Promise.resolve();
+          pages.forEach(function (sp) {
+            chain = chain.then(function () {
+              /* The page is embedded as a form XObject, so its vectors and text
+                 survive: the result is a real scaled page, not a picture of one.
+                 The bundled pdf-lib has embedPages (plural) only. */
+              return out.embedPages([sp]).then(function (emb) {
+                var embPage = emb[0];
+                var mb = sp.getMediaBox();
+                var rot = ((sp.getRotation().angle % 360) + 360) % 360;
+                var vw = mb.width, vh = mb.height;
+                if (rot === 90 || rot === 270) { vw = mb.height; vh = mb.width; }
+                var tw = paperSize(name, orient, vw, vh);
+                var box = { x: margin, y: margin, w: Math.max(1, tw[0] - 2 * margin), h: Math.max(1, tw[1] - 2 * margin) };
+                var s = mode === 'paper' ? 1 : Math.min(box.w / vw, box.h / vh);
+                var dw = vw * s, dh = vh * s;
+                var bx = box.x + (box.w - dw) / 2, by = box.y + (box.h - dh) / 2;
+                var page = out.addPage([tw[0], tw[1]]);
+                /* A page's own /Rotate turns it clockwise when it is displayed;
+                   drawPage turns counter-clockwise, so the angle is negated.
+                   drawPage also turns the page around the point it is given, so
+                   each angle needs its own anchor and its own width/height; the
+                   naive version puts a rotated page half off the sheet. */
+                var turn = (360 - rot) % 360;
+                if (turn === 90) page.drawPage(embPage, { x: bx + dw, y: by, width: dh, height: dw, rotate: PDFLib.degrees(90) });
+                else if (turn === 180) page.drawPage(embPage, { x: bx + dw, y: by + dh, width: dw, height: dh, rotate: PDFLib.degrees(180) });
+                else if (turn === 270) page.drawPage(embPage, { x: bx, y: by + dh, width: dh, height: dw, rotate: PDFLib.degrees(270) });
+                else page.drawPage(embPage, { x: bx, y: by, width: dw, height: dh });
+              });
+            });
+          });
+          return chain.then(function () { return out.save(); }).then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-' + name + '.pdf', note: 'pdf-paper', pages: pages.length, paper: name, after: blob.size, before: file.size };
+          });
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function insertPages(file, other, o) {
+    o = o || {};
+    if (!other) return Promise.reject(codedError(MSG_NEED_OTHER, 'NEED_OTHER'));
+    var after = Math.max(0, Math.round(o.after == null ? 1 : +o.after));
+    return Promise.all([loadPdfLib(), readBuf(file), readBuf(other)]).then(function (r) {
+      var PDFLib = r[0];
+      return Promise.all([pdfPagesReady(PDFLib, file), pdfPagesReady(PDFLib, other)]).then(function (d) {
+        var main = d[0], add = d[1];
+        var total = main.getPageCount();
+        var at = Math.min(after, total);
+        return main.copyPages(add, add.getPageIndices()).then(function (copied) {
+          copied.forEach(function (p, i) { main.insertPage(at + i, p); });
+          return main.save().then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-inserted.pdf', note: 'pdf-inserted', pages: main.getPageCount(), inserted: copied.length, at: at, total: total, after: blob.size, before: file.size };
+          });
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function getMeta(file) {
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      return pdfPagesReady(r[0], file).then(function (doc) {
+        function safe(fn) { try { var v = fn(); return v == null ? '' : String(v); } catch (e) { return ''; } }
+        return {
+          title: safe(function () { return doc.getTitle(); }),
+          author: safe(function () { return doc.getAuthor(); }),
+          subject: safe(function () { return doc.getSubject(); }),
+          keywords: safe(function () { return doc.getKeywords(); }),
+          pages: doc.getPageCount()
+        };
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  function setMeta(file, o) {
+    o = o || {};
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      return pdfPagesReady(r[0], file).then(function (doc) {
+        var changed = 0;
+        if (o.title != null) { doc.setTitle(String(o.title)); changed++; }
+        if (o.author != null) { doc.setAuthor(String(o.author)); changed++; }
+        if (o.subject != null) { doc.setSubject(String(o.subject)); changed++; }
+        if (o.keywords != null) {
+          /* pdf-lib wants the keyword list as an array, not one string. */
+          var kw = String(o.keywords).split(/[,،;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+          doc.setKeywords(kw);
+          changed++;
+        }
+        if (!changed) throw codedError(MSG_NO_META, 'NO_META');
+        return doc.save().then(function (bytes) {
+          var blob = blobOf(bytes, 'application/pdf');
+          return { blob: blob, name: base(file.name) + '-meta.pdf', note: 'pdf-meta', pages: doc.getPageCount(), after: blob.size, before: file.size };
+        });
+      });
+    }).catch(function (e) { throw pdfLibFail(e); });
+  }
+
+  /* "1-3,5" as three groups: [[1,2,3],[5]]. parseRanges flattens the same text
+     into one page list, which is right for "take these pages into one file" and
+     wrong for "one file per range". */
+  function parseRangeGroups(str, max) {
+    str = normDigits(String(str == null ? '' : str));
+    var norm = str.replace(/(\d)[\s\u00a0]*[-\u2013][\s\u00a0]*(\d)/g, '$1-$2');
+    var parts = norm.split(/[,،\s]+/).filter(Boolean);
+    if (!parts.length) throw badRange(max);
+    var groups = [];
+    parts.forEach(function (part) {
+      var m = /^(\d+)\s*[-–]\s*(\d+)$/.exec(part);
+      var g = [];
+      if (m) {
+        var a = +m[1], b = +m[2];
+        if (a > b) { var t = a; a = b; b = t; }
+        if (a < 1 || a > max) throw badRange(max);
+        if (b > max) b = max;
+        for (var i = a; i <= b; i++) g.push(i);
+      } else if (/^\d+$/.test(part)) {
+        var v = +part;
+        if (v < 1 || v > max) throw badRange(max);
+        g.push(v);
+      } else {
+        throw badRange(max);
+      }
+      groups.push(g);
+    });
+    return groups;
+  }
+
+  function rangeLabel(g) { return g.length > 1 ? (g[0] + '-' + g[g.length - 1]) : String(g[0]); }
+
+  function splitByGroups(file, src, PDFLib, groups, o) {
+    var parts = [];
+    function finish() {
+      if (parts.length === 1) return { blob: new Blob([parts[0].data], { type: 'application/pdf' }), name: parts[0].name, note: 'pdf-split-ranges', pages: 1 };
+      return zipFiles(parts).then(function (z) {
+        return { blob: z, name: base(file.name) + '-ranges.zip', note: 'zip-ranges', pages: parts.length, files: parts.length };
+      });
+    }
+    if (src.isEncrypted) {
+      /* pdf-lib cannot copy the pages of an encrypted file, so they are drawn once
+         and the ranges are regrouped from those images. */
+      return rasterPages(file, { quality: 85, maxDim: 1600, onProgress: o.onProgress }).then(function (imgs) {
+        var chain = Promise.resolve();
+        groups.forEach(function (g) {
+          chain = chain.then(function () {
+            var pages = g.map(function (p) { return imgs[p - 1]; }).filter(Boolean);
+            if (!pages.length) return;
+            return buildPdfFromJpegs(pages).arrayBuffer().then(function (ab) {
+              parts.push({ name: base(file.name) + '-' + rangeLabel(g) + '.pdf', data: new Uint8Array(ab) });
+            });
+          });
+        });
+        return chain;
+      }).then(finish);
+    }
+    var chain = Promise.resolve();
+    groups.forEach(function (g, gi) {
+      chain = chain.then(function () {
+        return PDFLib.PDFDocument.create().then(function (doc) {
+          return doc.copyPages(src, g.map(function (p) { return p - 1; })).then(function (pp) {
+            pp.forEach(function (x) { doc.addPage(x); });
+            return doc.save();
+          });
+        }).then(function (bytes) {
+          parts.push({ name: base(file.name) + '-' + rangeLabel(g) + '.pdf', data: new Uint8Array(bytes) });
+          if (o.onProgress) o.onProgress((gi + 1) / groups.length);
+        });
+      });
+    });
+    return chain.then(finish);
+  }
+
   global.FF = {
     registry: R,
     norm: norm,
@@ -3649,7 +3901,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
