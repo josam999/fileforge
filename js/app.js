@@ -42,7 +42,9 @@
     var q = false, w = false, s = false;
     items.forEach(function (it) {
       var e = FF.norm(FF.ext(it.file.name));
-      if (/^(png|jpg|webp|bmp|svg)$/.test(e)) { w = true; if (/^(jpg|webp)$/.test(it.to) || (e === 'png' && it.to === 'png')) q = true; if (it.to === 'jpg' || it.to === 'webp') q = true; }
+      // Quality reaches the encoder only for jpg and webp. PNG, BMP and SVG ignore it,
+      // so the slider stays hidden when nothing in the list could use it.
+      if (/^(png|jpg|webp|bmp|svg)$/.test(e)) { w = true; if (/^(jpg|webp)$/.test(it.to)) q = true; }
       if (e === 'pdf' && (it.to === 'png' || it.to === 'jpg')) { s = true; if (it.to === 'jpg') q = true; }
     });
     $('#optQ').hidden = !q; $('#optW').hidden = !w; $('#optS').hidden = !s;
@@ -130,7 +132,12 @@
           var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : null;
           if (key) r.appendChild(el('span', 'note', T(key)));
         }
-        if (it.result.blob.size > it.file.size * 1.05 && /^(png|jpg|webp|bmp|svg)$/.test(FF.norm(FF.ext(it.file.name))) && FF.norm(FF.ext(it.file.name)) === it.to) r.appendChild(el('span', 'note', T('n_bigger')));
+        var sameFmt = FF.norm(FF.ext(it.file.name)) === it.to && /^(png|jpg|webp|bmp|svg)$/.test(it.to);
+        if (sameFmt && it.result.blob.size > it.file.size * 1.05) {
+          // Only jpg and webp have a quality setting; for the lossless formats the note
+          // must point at the size option instead of a control that cannot help.
+          r.appendChild(el('span', 'note', T(it.to === 'jpg' || it.to === 'webp' ? 'n_bigger' : 'n_bigger2')));
+        }
       } else if (it.state === 'error') {
         r.appendChild(el('span', 'st bad', '✕ ' + T('failed')));
         var parts = String(it.error || '').split(' / ');
@@ -223,13 +230,21 @@
     var chain = Promise.resolve();
     items.slice().forEach(function (it) { if (it.to && it.state !== 'working') chain = chain.then(function () { return run(it); }); });
   };
+  /* Names must be unique inside the zip. A generated "-1" name can land on a real file's
+     name (two a.png plus a-1.png all become a.jpg, a.jpg, a-1.jpg), which used to put two
+     entries under one name and lose one of them. Every candidate now goes through the same
+     seen map, and only a name that is actually free is used. */
   $('#zipAll').onclick = function () {
     var done = items.filter(function (i) { return i.state === 'done'; });
-    var used = {};
+    var used = Object.create(null);
     Promise.all(done.map(function (i) {
       return i.result.blob.arrayBuffer().then(function (ab) {
-        var n = i.result.name; if (used[n]) { var k = n.lastIndexOf('.'); n = n.slice(0, k) + '-' + used[n] + n.slice(k); } used[i.result.name] = (used[i.result.name] || 0) + 1;
-        return { name: n, data: new Uint8Array(ab) };
+        var n = i.result.name, dot = n.lastIndexOf('.');
+        var stem = dot > 0 ? n.slice(0, dot) : n, ext = dot > 0 ? n.slice(dot) : '';
+        var name = n, k = 1;
+        while (used[name]) { name = stem + '-' + k + ext; k++; }
+        used[name] = true;
+        return { name: name, data: new Uint8Array(ab) };
       });
     })).then(FF.zipFiles).then(function (b) {
       var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'fileforge-converted.zip'; document.body.appendChild(a); a.click(); a.remove();
