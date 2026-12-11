@@ -118,6 +118,7 @@
       <button class="tab" type="button" data-tool="extract" data-i18n="t_extract"></button>
       <button class="tab" type="button" data-tool="redact" data-i18n="t_redact"></button>
       <button class="tab" type="button" data-tool="compare" data-i18n="t_cmp"></button>
+      <button class="tab" type="button" data-tool="nup" data-i18n="t_nup"></button>
     </div>
 
     <div class="panel" data-panel="img2pdf">
@@ -501,6 +502,31 @@
       <p class="sizes" id="cmpName"></p>
       <button class="btn primary" type="button" data-run="compare" data-i18n="t_cmp_run"></button>
       <div class="tres" data-res="compare"></div>
+    </div>
+
+    <div class="panel" data-panel="nup" hidden>
+      <p class="muted" data-i18n="t_nup_help"></p>
+      <button class="btn" type="button" data-pick="nup" data-i18n="t_pickPdf"></button>
+      <ul class="order" data-list="nup"></ul>
+      <div class="optrow">
+        <label for="tNupPer" data-i18n="t_nup_per"></label>
+        <select id="tNupPer"><option value="2" selected>2</option><option value="4">4</option></select>
+      </div>
+      <div class="optrow">
+        <label for="tNupPaper" data-i18n="t_paper"></label>
+        <select id="tNupPaper"><option value="a4">A4</option><option value="a3">A3</option><option value="letter">Letter</option></select>
+      </div>
+      <div class="optrow">
+        <label for="tNupOrient" data-i18n="t_orient"></label>
+        <select id="tNupOrient">
+          <option value="auto" data-i18n="t_nup_auto"></option>
+          <option value="portrait" data-i18n="t_orient_portrait"></option>
+          <option value="landscape" data-i18n="t_orient_landscape"></option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="tNupBorder" checked> <span data-i18n="t_nup_border"></span></label>
+      <button class="btn primary" type="button" data-run="nup" data-i18n="t_nup_run"></button>
+      <div class="tres" data-res="nup"></div>
     </div>
     <input id="toolFile" type="file" multiple hidden>
     <input id="toolFile2" type="file" accept="application/pdf,.pdf" hidden>

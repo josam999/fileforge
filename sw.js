@@ -3,7 +3,7 @@
    - vendor libraries and icons: cache first (pinned versions), refreshed in the background.
    - Only same-origin GET requests without a query string are touched. User files never go through
      the network at all, so there is nothing of the user's to cache. */
-const VERSION = 'ff-2026-12-12-4';
+const VERSION = 'ff-2026-12-12-5';
 const CACHE = 'fileforge-' + VERSION;
 
 const SHELL = [

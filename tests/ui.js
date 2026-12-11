@@ -107,6 +107,15 @@ const fs = require('fs');
   await click('[data-run="compare"]');
   out.push({ tool: 'compare', ...(await waitResult('compare')) });
 
+  // N-up through the panel
+  await p.evaluate(() => {
+    document.querySelector('.tab[data-tool="nup"]').click();
+    document.querySelector('#tNupPer').value = '2';
+  });
+  await pick('#toolFile', ['ar-chrome.pdf']);
+  await click('[data-run="nup"]');
+  out.push({ tool: 'nup', ...(await waitResult('nup')) });
+
   // compress with a target size
   await p.evaluate(() => {
     document.querySelector('.tab[data-tool="compress"]').click();

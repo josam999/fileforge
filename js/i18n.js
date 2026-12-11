@@ -191,7 +191,14 @@ window.I18N = {
     t_cmp_help: 'قارن ملف PDF بآخر صفحة بصفحة: يعرض الفروق بالصورة وقيمة التغيير لكل صفحة، وينفع لمراجعة نسخة معدّلة قبل إرسالها.',
     t_cmp_pick: 'اختر الملف الثاني',
     t_cmp_run: 'قارن ونزّل التقرير',
-    t_cmp_changed: 'صفحة مختلفة'
+    t_cmp_changed: 'صفحة مختلفة',
+    t_nup: 'عدة صفحات في ورقة',
+    t_nup_help: 'اطبع صفحتين أو أربع صفحات على ورقة واحدة لتوفير الورق، أو لتصغير مستند طويل. النص يبقى قابلًا للتحديد لأن الصفحات لا تتحول إلى صور.',
+    t_nup_per: 'صفحات في الورقة',
+    t_nup_auto: 'تلقائي (عرضي لصفحتين، طولي لأربع)',
+    t_nup_border: 'إطار خفيف حول كل صفحة',
+    t_nup_run: 'رتّب الصفحات ونزّل الملف',
+    n_pdf_nup: 'كل ورقة تحمل الصفحات المذكورة بترتيبها، ومقاسها كما اخترت.'
   },
   en: {
     helpLink: 'Help',
@@ -385,6 +392,13 @@ window.I18N = {
     t_cmp_help: 'Compare a PDF with another page by page: the report shows the difference and how much each page changed, which is useful before sending a revised copy.',
     t_cmp_pick: 'Choose the second file',
     t_cmp_run: 'Compare and download the report',
-    t_cmp_changed: 'page(s) different'
+    t_cmp_changed: 'page(s) different',
+    t_nup: 'Pages per sheet',
+    t_nup_help: 'Print two or four pages on one sheet to save paper, or to shrink a long document. Text stays selectable because the pages are not turned into pictures.',
+    t_nup_per: 'Pages per sheet',
+    t_nup_auto: 'Automatic (landscape for two, portrait for four)',
+    t_nup_border: 'A light border around each page',
+    t_nup_run: 'Lay it out and download',
+    n_pdf_nup: 'Each sheet carries that many pages in order, at the paper size you chose.'
   }
 };

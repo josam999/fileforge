@@ -504,9 +504,10 @@ Same harness, same sample files, run before any change and after every batch. Al
 |---|---|---|
 | Conversion matrix (`tests/jobs.json`, 69 jobs) | 69 OK, 0 FAIL | 69 OK, 0 FAIL |
 | PDF tools baseline (`tests/tools.js`, 16 checks) | 16 OK | 16 OK |
-| New tools through the real UI (`tests/ui.js`) | — | 12 flows OK, 0 console errors |
+| New tools through the real UI (`tests/ui.js`) | — | 13 flows OK, 0 console errors (12 before N-up) |
 | Bookmarks / long image / extract (`tests/b2.js`) | — | 7 OK |
 | Redaction / target size / compare (`tests/b3.js`) | — | 6 OK |
+| Pages per sheet (`tests/b4.js`) | — | 4 OK (2-up, 4-up, portrait Letter, rotated page) |
 | OCR under the new CSP (`tests/ocr.js`) | — | OK (worker, wasm and language data all load) |
 | Hostile documents (`tests/security.js`) | — | 4 cases, nothing executed, no path escapes |
 

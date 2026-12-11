@@ -4,7 +4,7 @@
   function curLang() { return document.documentElement.lang === 'en' ? 'en' : 'ar'; }
   function t(k) { var d = T[curLang()] || T.ar || {}; return d[k] != null ? d[k] : (T.ar && T.ar[k]) || k; }
 
-  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [], sign: [], forms: [], crop: [], pagesize: [], insert: [], meta: [], bookmarks: [], longimg: [], extract: [], redact: [], compare: [] };
+  var state = { img2pdf: [], merge: [], split: [], compress: [], protect: [], unlock: [], numbers: [], watermark: [], sign: [], forms: [], crop: [], pagesize: [], insert: [], meta: [], bookmarks: [], longimg: [], extract: [], redact: [], compare: [], nup: [] };
   var current = 'img2pdf';
   var input = document.getElementById('toolFile');
   var root = document.getElementById('pdfTools');
@@ -55,7 +55,7 @@
       var good = tool === 'img2pdf' ? isImg(f) : isPdf(f);
       (good ? ok : bad).push(f);
     });
-    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark' || tool === 'sign' || tool === 'forms' || tool === 'crop' || tool === 'pagesize' || tool === 'insert' || tool === 'meta' || tool === 'bookmarks' || tool === 'longimg' || tool === 'extract' || tool === 'redact' || tool === 'compare') state[tool] = ok.slice(0, 1);
+    if (tool === 'split' || tool === 'compress' || tool === 'organize' || tool === 'protect' || tool === 'unlock' || tool === 'numbers' || tool === 'watermark' || tool === 'sign' || tool === 'forms' || tool === 'crop' || tool === 'pagesize' || tool === 'insert' || tool === 'meta' || tool === 'bookmarks' || tool === 'longimg' || tool === 'extract' || tool === 'redact' || tool === 'compare' || tool === 'nup') state[tool] = ok.slice(0, 1);
     else state[tool] = state[tool].concat(ok);
     render(tool);
     if (tool === 'sign') { note('sign', '', ''); signLoad(state.sign[0]); }
@@ -259,6 +259,14 @@
           subject: document.getElementById('tMetaSubject').value,
           keywords: document.getElementById('tMetaKeywords').value
         });
+      } else if (tool === 'nup') {
+        job = FF.tools.nupPdf(files[0], {
+          perSheet: +document.getElementById('tNupPer').value,
+          paper: document.getElementById('tNupPaper').value,
+          orient: document.getElementById('tNupOrient').value,
+          border: document.getElementById('tNupBorder').checked,
+          onProgress: p
+        });
       } else if (tool === 'compare') {
         if (!cmpOther) { btn.disabled = false; note('compare', t('t_need_other'), 'bad'); return; }
         job = FF.tools.comparePdfs(files[0], cmpOther, { width: 420, onProgress: p });
@@ -340,6 +348,10 @@
           extra = document.createElement('div');
           extra.className = 'sizes';
           extra.textContent = t('n_pdf_meta');
+        } else if (r.note === 'pdf-nup') {
+          extra = document.createElement('div');
+          extra.className = 'sizes';
+          extra.textContent = (r.source || 0) + ' \u2192 ' + (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_nup');
         } else if (r.note === 'pdf-redacted') {
           extra = document.createElement('div');
           extra.className = 'sizes';
@@ -551,7 +563,7 @@
     orgCount();
   }
 
-  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark', 'sign', 'forms', 'crop', 'pagesize', 'insert', 'meta', 'bookmarks', 'longimg', 'extract', 'redact', 'compare'].forEach(render);
+  ['img2pdf', 'merge', 'split', 'compress', 'protect', 'unlock', 'numbers', 'watermark', 'sign', 'forms', 'crop', 'pagesize', 'insert', 'meta', 'bookmarks', 'longimg', 'extract', 'redact', 'compare', 'nup'].forEach(render);
 
   var lb = document.getElementById('langBtn');
   if (lb) lb.addEventListener('click', function () {

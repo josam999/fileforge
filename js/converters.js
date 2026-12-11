@@ -4581,6 +4581,78 @@
     }).catch(function (e) { throw (e && e.code) ? e : pdfLibFail(e); });
   }
 
+  /* N-up: several source pages printed on one sheet. It reuses the same
+     embedding as the page-size tool (a form XObject, so text stays text) but
+     keeps its own copy of the rotation handling so the page-size path is not
+     touched at all. */
+  function nupPdf(file, o) {
+    o = o || {};
+    var per = (+o.perSheet === 4) ? 4 : 2;
+    var name = o.paper || 'a4';
+    var margin = Math.max(0, Math.min(72, o.margin == null ? 18 : +o.margin));
+    var gap = Math.max(0, Math.min(36, o.gap == null ? 8 : +o.gap));
+    var border = o.border !== false;
+    var orient = o.orient || 'auto';
+    return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
+      var PDFLib = r[0];
+      return pdfPagesReady(PDFLib, file).then(function (src) {
+        return PDFLib.PDFDocument.create().then(function (out) {
+          var pages = src.getPages();
+          /* A sheet holds whole pages only; the last sheet can be short. */
+          var sheets = Math.ceil(pages.length / per);
+          var tw = paperSize(name, orient === 'auto' ? (per === 4 ? 'portrait' : 'landscape') : orient, 595, 842);
+          var cols = per === 4 ? 2 : (tw[0] > tw[1] ? 2 : 1);
+          var rows = per === 4 ? 2 : (tw[0] > tw[1] ? 1 : 2);
+          var cellW = (tw[0] - 2 * margin - (cols - 1) * gap) / cols;
+          var cellH = (tw[1] - 2 * margin - (rows - 1) * gap) / rows;
+          var chain = Promise.resolve();
+          for (var s = 0; s < sheets; s++) (function (si) {
+            chain = chain.then(function () {
+              var sheet = out.addPage([tw[0], tw[1]]);
+              var chain2 = Promise.resolve();
+              for (var k = 0; k < per; k++) (function (kk) {
+                var idx = si * per + kk;
+                if (idx >= pages.length) return;
+                chain2 = chain2.then(function () {
+                  var sp = pages[idx];
+                  return out.embedPages([sp]).then(function (emb) {
+                    var embPage = emb[0];
+                    var mb = sp.getMediaBox();
+                    var rot = ((sp.getRotation().angle % 360) + 360) % 360;
+                    var vw = mb.width, vh = mb.height;
+                    if (rot === 90 || rot === 270) { vw = mb.height; vh = mb.width; }
+                    var col = kk % cols, row = Math.floor(kk / cols);
+                    var cx = margin + col * (cellW + gap);
+                    var cy = tw[1] - margin - (row + 1) * cellH - row * gap;
+                    var sc = Math.min(cellW / vw, cellH / vh);
+                    var dw = vw * sc, dh = vh * sc;
+                    var bx = cx + (cellW - dw) / 2, by = cy + (cellH - dh) / 2;
+                    var turn = (360 - rot) % 360;
+                    if (turn === 90) sheet.drawPage(embPage, { x: bx + dw, y: by, width: dh, height: dw, rotate: PDFLib.degrees(90) });
+                    else if (turn === 180) sheet.drawPage(embPage, { x: bx + dw, y: by + dh, width: dw, height: dh, rotate: PDFLib.degrees(180) });
+                    else if (turn === 270) sheet.drawPage(embPage, { x: bx, y: by + dh, width: dh, height: dw, rotate: PDFLib.degrees(270) });
+                    else sheet.drawPage(embPage, { x: bx, y: by, width: dw, height: dh });
+                    if (border) {
+                      sheet.drawRectangle({
+                        x: cx, y: cy, width: cellW, height: cellH,
+                        borderColor: PDFLib.rgb(0.8, 0.8, 0.8), borderWidth: 0.5
+                      });
+                    }
+                  });
+                });
+              })(k);
+              return chain2;
+            });
+          })(s);
+          return chain.then(function () { return out.save(); }).then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-' + per + 'up.pdf', note: 'pdf-nup', pages: sheets, source: pages.length, perSheet: per, after: blob.size, before: file.size };
+          });
+        });
+      });
+    }).catch(function (e) { throw (e && e.code) ? e : pdfLibFail(e); });
+  }
+
   global.FF = {
     registry: R,
     norm: norm,
@@ -4598,7 +4670,7 @@
       return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs, nupPdf: nupPdf },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
