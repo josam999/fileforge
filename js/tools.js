@@ -1047,6 +1047,16 @@
     var cPrev = document.getElementById('cropPrev'), cNext = document.getElementById('cropNext');
     if (cPrev) cPrev.addEventListener('click', function () { cropRender(Math.max(0, CR.page - 1)); });
     if (cNext) cNext.addEventListener('click', function () { cropRender(Math.min(CR.pages - 1, CR.page + 1)); });
+    /* The flatten label has to describe the run it belongs to, not the other one: with
+       one page selected only that page becomes an image and the rest of the document is
+       left alone. Both wordings sit in the page, so a language switch keeps working. */
+    var cAll = document.getElementById('cropAll');
+    var fAll = document.getElementById('cropFlattenLblAll'), fOne = document.getElementById('cropFlattenLblOne');
+    if (cAll && fAll && fOne) {
+      var syncFlatLabel = function () { fAll.hidden = !cAll.checked; fOne.hidden = cAll.checked; };
+      cAll.addEventListener('change', syncFlatLabel);
+      syncFlatLabel();
+    }
   })();
 
   /* ---------- insert pages: the second file ---------- */

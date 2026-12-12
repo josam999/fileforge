@@ -5473,6 +5473,41 @@
         return { w: vp.width, h: vp.height };
       });
     }
+    /* A word that appears or disappears is a tiny share of a page's pixels: on A4,
+       "HELLO" to "HELLO THERE" moves 0.07% of them, under the 0.1% that exists to ignore
+       antialiasing and encoder noise. So the words are compared as well, and any word
+       added or removed makes the page a change even when the pixels barely move. */
+    function pageText(doc, num) {
+      return doc.getPage(num).then(function (pg) {
+        return pg.getTextContent().then(function (tc) {
+          return tc.items.map(function (it) { return it.str + (it.hasEOL ? '\n' : ''); }).join('');
+        });
+      }).catch(function () { return ''; });
+    }
+    function words(s) {
+      return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+    }
+    function textChange(ta, tb) {
+      if (ta == null || tb == null) return null;
+      var a = words(ta), b = words(tb);
+      if (a.join(' ') === b.join(' ')) return null;
+      var left = Object.create(null);
+      a.forEach(function (w) { left[w] = (left[w] || 0) + 1; });
+      var added = [];
+      b.forEach(function (w) { if (left[w]) left[w]--; else added.push(w); });
+      var removed = [];
+      Object.keys(left).forEach(function (w) { for (var i = 0; i < left[w]; i++) removed.push(w); });
+      /* Same words in another order is a reflow, not new content: the pixel comparison
+         already reports a moved page, and calling it a text change would be wrong. */
+      if (!added.length && !removed.length) return null;
+      return { added: added.slice(0, 8), removed: removed.slice(0, 8), addedCount: added.length, removedCount: removed.length };
+    }
+    function describeWords(td) {
+      var bits = [];
+      if (td.addedCount) bits.push('+' + td.addedCount + (td.addedCount > 1 ? ' words' : ' word') + ' (' + td.added.slice(0, 4).map(function (w) { return esc(w); }).join(', ') + (td.addedCount > 4 ? ', ...' : '') + ')');
+      if (td.removedCount) bits.push('-' + td.removedCount + (td.removedCount > 1 ? ' words' : ' word') + ' (' + td.removed.slice(0, 4).map(function (w) { return esc(w); }).join(', ') + (td.removedCount > 4 ? ', ...' : '') + ')');
+      return bits.join(', ');
+    }
     function diff(a, b) {
       var w = Math.min(a.width, b.width), h = Math.min(a.height, b.height);
       if (!w || !h) return 1;
@@ -5496,21 +5531,24 @@
       /* Every page of both files is drawn, so a 500-page pair would lock a phone
          for many minutes; the cap says so instead. */
       if (n > 150) throw codedError(MSG_CMP_BIG, 'CMP_TOO_BIG');
-      var rows = [], chain = Promise.resolve(), changedPages = 0;
+      var rows = [], chain = Promise.resolve(), changedPages = 0, textChangedPages = 0;
       for (var p = 1; p <= n; p++) (function (num) {
         chain = chain.then(function () {
           var hasA = num <= A.numPages, hasB = num <= B.numPages;
           return Promise.all([
             hasA ? pageBox(A, num) : null,
-            hasB ? pageBox(B, num) : null
+            hasB ? pageBox(B, num) : null,
+            hasA ? pageText(A, num) : null,
+            hasB ? pageText(B, num) : null
           ]).then(function (bx) {
             var ba = bx[0], bb = bx[1];
             return Promise.all([
               hasA ? render(A, num, width / ba.w) : null,
               hasB ? render(B, num, width / bb.w) : null
-            ]).then(function (cs) { return { cs: cs, ba: ba, bb: bb }; });
+            ]).then(function (cs) { return { cs: cs, ba: ba, bb: bb, ta: bx[2], tb: bx[3] }; });
           }).then(function (r2) {
             var a = r2.cs[0], b = r2.cs[1], ba = r2.ba, bb = r2.bb;
+            var td = textChange(r2.ta, r2.tb);
             var ratio;
             if (!a || !b) ratio = 1;
             else ratio = diff(a, b);
@@ -5518,14 +5556,15 @@
                comparison only looks at the smaller of the two, so a blank A4 against a
                blank Letter page used to come out identical. */
             var sameSize = !!(ba && bb) && Math.abs(ba.w - bb.w) <= 1 && Math.abs(ba.h - bb.h) <= 1;
-            var changed = ratio > 0.001 || !a || !b || !sameSize;
+            var changed = ratio > 0.001 || !a || !b || !sameSize || !!td;
             if (changed) changedPages++;
+            if (td) textChangedPages++;
             var shotA = '', shotB = '';
             if (changed && changedPages <= MAX_SHOTS) {
               if (a) shotA = a.toDataURL('image/jpeg', 0.6);
               if (b) shotB = b.toDataURL('image/jpeg', 0.6);
             }
-            rows.push({ page: num, ratio: ratio, inA: hasA, inB: hasB, shotA: shotA, shotB: shotB, sameSize: sameSize, sizeA: ba, sizeB: bb });
+            rows.push({ page: num, ratio: ratio, inA: hasA, inB: hasB, shotA: shotA, shotB: shotB, sameSize: sameSize, sizeA: ba, sizeB: bb, textDiff: td });
             if (a) { a.width = 0; a.height = 0; }
             if (b) { b.width = 0; b.height = 0; }
             if (o.onProgress) o.onProgress(num / n);
@@ -5545,12 +5584,12 @@
           '.pair>div{flex:1;min-width:0}.cap{font-size:11px;color:#6b7280}</style>' +
           '<h1>' + esc(nameA + '  vs  ' + nameB) + '</h1>' +
           '<p>' + esc(A.numPages + ' page(s) in the first file, ' + B.numPages + ' in the second. ' +
-            changedPages + ' page(s) differ.') + '</p>' +
+            changedPages + ' page(s) differ' + (textChangedPages ? ' (' + textChangedPages + ' with a text change)' : '') + '.') + '</p>' +
           '<p style="color:#6b7280;font-size:13px">Every page was drawn at ' + width + ' px wide and compared pixel by pixel, ' +
           'so a moved word or a changed number counts. Colours and antialiasing can also count as a change.</p>' +
           '<table><thead><tr><th>Page</th><th>Change</th><th>First file</th><th>Second file</th></tr></thead><tbody>';
         rows.forEach(function (r) {
-          var isDiff = r.ratio > 0.001 || !r.inA || !r.inB || r.sameSize === false;
+          var isDiff = r.ratio > 0.001 || !r.inA || !r.inB || r.sameSize === false || !!r.textDiff;
           var label;
           if (!r.inA) label = 'only in the second file';
           else if (!r.inB) label = 'only in the first file';
@@ -5559,6 +5598,7 @@
             if (r.sameSize === false) {
               label += ' \u00b7 different page size (' + ptSize(r.sizeA) + ' vs ' + ptSize(r.sizeB) + ')';
             }
+            if (r.textDiff) label += ' \u00b7 text changed: ' + describeWords(r.textDiff);
           }
           html += '<tr><td>' + r.page + '</td><td class="' + (isDiff ? 'diff' : 'same') + '">' +
             label + '</td><td>' + (r.shotA ? '<img alt="" src="' + r.shotA + '">' : '') + '</td><td>' +

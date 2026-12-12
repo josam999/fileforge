@@ -25,7 +25,7 @@ const { PDFDocument } = require('pdf-lib');
       const t0 = performance.now();
       try {
         const r = await fn();
-        const o = { label, expect, ok: true, name: r && r.name, size: r && r.blob ? r.blob.size : null, type: r && r.blob ? r.blob.type : null, note: r && r.note, pages: r && r.pages, ms: Math.round(performance.now() - t0) };
+        const o = { label, expect, ok: true, name: r && r.name, size: r && r.blob ? r.blob.size : null, type: r && r.blob ? r.blob.type : null, note: r && r.note, pages: r && r.pages, extra: r && r.extra, ms: Math.round(performance.now() - t0) };
         if (r && r.blob) o.b64 = await b64(r.blob);
         out.push(o);
       } catch (e) { out.push({ label, expect, ok: false, err: String(e.message || e) }); }
@@ -64,6 +64,23 @@ const { PDFDocument } = require('pdf-lib');
     await run('crop-one', '2 pages', () => T.cropPdf(ar, { rect: cropRect, pages: [1] }));
     await run('crop-flat-one-keeps-pages', '2 pages', () => T.cropPdfFlatten(ar, { rect: cropRect, pages: [1] }));
     await run('crop-flat-all', '2 pages', () => T.cropPdfFlatten(ar, { rect: cropRect }));
+    /* Compare has to catch a word that appears, which moves far fewer pixels than the
+       threshold that exists to ignore antialiasing, and must still score two identical
+       pages as zero. */
+    const mkOne = async line => {
+      const L = window.PDFLib || await new Promise(res => { const s = document.createElement('script'); s.src = 'vendor/pdf-lib.min.js'; s.onload = () => res(window.PDFLib); document.head.appendChild(s); });
+      const d = await L.PDFDocument.create(), f = await d.embedFont(L.StandardFonts.Helvetica);
+      const pg = d.addPage([595.28, 841.89]);
+      pg.drawText(line, { x: 60, y: 700, size: 18, font: f });
+      return new File([await d.save()], 'cmp.pdf', { type: 'application/pdf' });
+    };
+    const compareOf = async (a, b) => {
+      const r = await T.comparePdfs(a, b, {});
+      const html = await r.blob.text();
+      return { blob: r.blob, name: 'compare.html', extra: { differ: +(html.match(/(\d+) page\(s\) differ/) || [])[1], textChanged: /text changed:/.test(html), row: (html.match(/<td class="(diff|same)">([\s\S]*?)<\/td>/) || [])[1] } };
+    };
+    await run('compare-word-added', '1 page differs', async () => compareOf(await mkOne('HELLO'), await mkOne('HELLO THERE')));
+    await run('compare-identical', '0 pages differ', async () => compareOf(await mkOne('HELLO'), await mkOne('HELLO')));
     return out;
   });
 
@@ -86,6 +103,14 @@ const { PDFDocument } = require('pdf-lib');
         verdict = 'pages=' + doc.getPageCount();
         if (want && doc.getPageCount() !== want) { verdict += ' EXPECTED ' + want; failures++; }
       } catch (e) { verdict = 'PARSE-ERR ' + e.message; failures++; }
+    }
+    if (r.label === 'compare-word-added' || r.label === 'compare-identical') {
+      const want = r.label === 'compare-word-added' ? 1 : 0;
+      const e = r.extra || {};
+      if (e.differ !== want) { console.log('FAIL  ' + r.label + ': expected ' + want + ' changed page(s), got ' + e.differ); failures++; }
+      else if (r.label === 'compare-word-added' && !e.textChanged) { console.log('FAIL  compare-word-added: the added word was not reported'); failures++; }
+      else if (r.label === 'compare-identical' && e.textChanged) { console.log('FAIL  compare-identical: identical pages reported as a text change'); failures++; }
+      else console.log('OK    ' + r.label + ': ' + e.differ + ' page(s) differ' + (e.textChanged ? ', text change reported' : '') + ' [' + e.row + ']');
     }
     /* The flattened crop of one page has to leave every other page exactly as it was,
        text included, and has to leave no text at all on the page it rebuilt. */

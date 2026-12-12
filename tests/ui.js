@@ -51,6 +51,31 @@ const fs = require('fs');
   }
 
   await runTool('crop', 'crop', ['ar-img.pdf']);
+  /* The "really delete" label has to describe the run it belongs to: with one page
+     selected only that page becomes an image, and the rest of the document is untouched.
+     Both wordings must also exist in both languages and say the right thing. */
+  const flatLabel = await p.evaluate(() => {
+    const vis = () => Array.from(document.querySelectorAll('[data-panel="crop"] .cropflat > span'))
+      .filter(s => !s.hidden).map(s => s.id + '|' + s.textContent.trim());
+    const all = document.getElementById('cropAll');
+    all.checked = true; all.dispatchEvent(new Event('change'));
+    const whenAll = vis();
+    all.checked = false; all.dispatchEvent(new Event('change'));
+    const whenOne = vis();
+    const copy = {
+      ar_one: I18N.ar.t_crop_flatten_one, en_one: I18N.en.t_crop_flatten_one,
+      ar_all: I18N.ar.t_crop_flatten_all, en_all: I18N.en.t_crop_flatten_all
+    };
+    all.checked = true; all.dispatchEvent(new Event('change'));
+    return { whenAll, whenOne, copy };
+  });
+  const labelProblems = [];
+  if (flatLabel.whenAll.length !== 1 || flatLabel.whenAll[0].indexOf('cropFlattenLblAll|') !== 0) labelProblems.push('all-pages state shows: ' + JSON.stringify(flatLabel.whenAll));
+  if (flatLabel.whenOne.length !== 1 || flatLabel.whenOne[0].indexOf('cropFlattenLblOne|') !== 0) labelProblems.push('one-page state shows: ' + JSON.stringify(flatLabel.whenOne));
+  const c = flatLabel.copy;
+  if (!/\u0628\u0642\u064a\u0629|other pages/i.test(c.ar_one + c.en_one)) labelProblems.push('one-page wording does not say the other pages are untouched');
+  if (/\u0628\u0642\u064a\u0629|other pages/i.test(c.ar_all + c.en_all)) labelProblems.push('all-pages wording mentions other pages');
+  out.push({ tool: 'crop-flatten-label', visibleWhenAll: flatLabel.whenAll.length, visibleWhenOne: flatLabel.whenOne.length, problems: labelProblems });
   await runTool('pagesize', 'pagesize', ['ar-img.pdf']);
   await runTool('insert', 'insert', ['ar-img.pdf'], async () => {
     await pick('#toolFile2', ['en-chrome.pdf']);
@@ -126,6 +151,13 @@ const fs = require('fs');
   out.push({ tool: 'compress-target', ...(await waitResult('compress')) });
 
   console.log(JSON.stringify(out, null, 1));
+  /* A tool that refuses an empty form is an expected outcome, not a failure: this run
+     only fails on a check of its own (the crop label) or on a page error. */
+  const bad = out.filter(o => o.problems && o.problems.length);
+  if (bad.length) console.log('FAILED:', JSON.stringify(bad));
+  const refused = out.filter(o => o.fail);
+  if (refused.length) console.log('TOOLS THAT REFUSED (expected for the empty-form cases):', refused.map(o => o.tool).join(', '));
   console.log('ERRORS:', errs.length ? errs.join('\n') : 'none');
+  process.exitCode = (errs.length || bad.length) ? 1 : 0;
   await b.close();
 })();
