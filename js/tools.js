@@ -1035,11 +1035,17 @@
     var ui = document.getElementById('metaUI');
     if (!ui) return;
     ui.hidden = true;
+    /* Reading the metadata takes a moment on a large file. Anything typed in
+       that moment used to be replaced when the read came back, so a field is
+       only filled if it is still as it was when the read started. */
+    var ids = ['tMetaTitle', 'tMetaAuthor', 'tMetaSubject', 'tMetaKeywords'];
+    var was = ids.map(function (id) { var el = document.getElementById(id); return el ? el.value : ''; });
     FF.tools.getMeta(file).then(function (m) {
-      document.getElementById('tMetaTitle').value = m.title || '';
-      document.getElementById('tMetaAuthor').value = m.author || '';
-      document.getElementById('tMetaSubject').value = m.subject || '';
-      document.getElementById('tMetaKeywords').value = m.keywords || '';
+      var vals = [m.title || '', m.author || '', m.subject || '', m.keywords || ''];
+      ids.forEach(function (id, i) {
+        var el = document.getElementById(id);
+        if (el && el.value === was[i]) el.value = vals[i];
+      });
       ui.hidden = false;
     }).catch(function (e) { fail('meta', e); });
   }

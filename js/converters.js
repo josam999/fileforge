@@ -3993,8 +3993,15 @@
     }).catch(function (e) { throw pdfLibFail(e); });
   }
 
+  var MSG_NO_META_TEXT = 'لم تكتب شيئًا في أي حقل، فلا يوجد ما يُحفط. اكتب عنوانًا أو اسم مؤلف أو غيره أولًا. / Nothing was typed in any field, so there is nothing to save. Fill in a title, an author or another field first.';
   function setMeta(file, o) {
     o = o || {};
+    /* Four empty boxes used to save a file whose metadata was wiped and still
+       say it was saved. Nothing typed means nothing to do. */
+    var anyText = ['title', 'author', 'subject', 'keywords'].some(function (k) {
+      return o[k] != null && String(o[k]).trim() !== '';
+    });
+    if (!anyText) return Promise.reject(codedError(MSG_NO_META_TEXT, 'NO_META_TEXT'));
     return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
       return pdfPagesReady(r[0], file).then(function (doc) {
         var changed = 0;
@@ -5079,7 +5086,12 @@
       var e = norm(ext(file.name));
       var list = R[e] || [];
       for (var i = 0; i < list.length; i++) if (list[i].to === to) return list[i].fn(file, opts || {});
-      return Promise.reject(new Error('Unsupported: ' + e + ' > ' + to));
+      /* A pair that is not in the table used to surface as "Unsupported: pdf >
+         pdf" in English only, which told the reader nothing. */
+      return Promise.reject(codedError(
+        'لا يوجد تحويل من ' + e + ' إلى ' + to + ' في الموقع. اختر صيغة أخرى من القائمة. / There is no ' + e + ' to ' + to + ' conversion here. Pick another format from the list.',
+        'UNSUPPORTED_PAIR'));
+
     },
     zipFiles: zipFiles,
     tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs, nupPdf: nupPdf },

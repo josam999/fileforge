@@ -156,7 +156,7 @@ input[type=range]{accent-color:var(--p)}
 .instcard .btn{margin-top:6px}
 @media(max-width:400px){
   .wrap{padding:0 8px}
-  .bar{gap:4px;height:56px}
+  .bar{gap:4px;height:auto;min-height:56px;flex-wrap:wrap;padding:6px 0}
   .brand{font-size:17px;gap:7px;white-space:nowrap}
   .logo{width:29px;height:29px}
   .bar .btn.small{padding:6px 8px;font-size:13px;white-space:nowrap}

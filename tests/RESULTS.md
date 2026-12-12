@@ -606,3 +606,47 @@ Watermark text: a string with no digits in it is now drawn as one run, so the wo
 ### Extract images: the message names each reason (ff-2026-12-12-9)
 
 On the Arabic article مصر (23 pages, 62 images: 60 ICCBased and 2 DeviceGray) the panel reported "28 صورة · 34 صورة لم تُستخرج (مقنّعة أو بصيغة غير مدعومة)". The 34 were not masked and not unsupported: they are smaller than the 64 px minimum the panel sets, and the old message lumped every reason into one phrase. The summary now names each reason with its count ("34 صورة أصغر من الحد الذي اخترته"), and choosing "any size" returns all 62.
+
+### Round three sweep (ff-2026-12-12-10)
+
+Every tool panel driven through the real page with real documents, and the output opened and judged:
+
+| Panel | Document | Output | Judged by |
+|---|---|---|---|
+| images to PDF | real photo.jpg + photo.png | 2 pages, 450x300 pt | pdfinfo, render |
+| merge | arXiv + rotated article | 19 pages | pdfinfo |
+| split | arXiv, ranges 1-2,5 | 3 pages, page 1 is arXiv p1 | pdfinfo, pdftotext |
+| compress (quality 55) | arXiv | refused to shrink, returned the original and said so | result text, byte compare |
+| compress to 0.8 MB | arXiv | 585.5 KB, 73% smaller | pdfinfo |
+| protect | arXiv, password | AES-256 (R=6), opens with the password | qpdf --show-encryption |
+| remove password | owner-password scan | 8 pages, unencrypted | pdfinfo |
+| page numbers | arXiv, Arabic-Indic, n of total | "١ / ١٥" selectable on the page | pdftotext, pdffonts |
+| watermark | arXiv, Arabic | joined, rotated, text | render, mutool |
+| page size | rotated article | 4 pages A4, rotation kept | pdfinfo, render |
+| insert | arXiv + W-9 after page 2 | 21 pages, W-9 on page 3 | pdftotext |
+| file details | arXiv | title/author/subject/keywords written (Arabic) | mutool info |
+| one long image | arXiv at 600 px | 600x11640 JPEG | image header |
+| extract images | arXiv | 3 images | unzip, view |
+| compare | arXiv vs rotated | 15/15 pages differ | report opened |
+| pages per sheet | arXiv 4-up | 4 sheets, A4 | pdfinfo, render |
+
+Failure paths:
+
+| Case | Result |
+|---|---|
+| PDF with a real user password | refused, tells the reader to remove it first |
+| PDF with an owner password only | opened and read without asking, as designed |
+| truncated PDF (70% of the bytes) | "not a valid PDF", immediately |
+| JPEG renamed to .pdf | same clear message |
+| 510 pages, 62 MB | converted to 1.35 MB of text in 20 s, no crash |
+| scan of a scan (images of a scan) | OCR ran, 618 characters of noise, no crash |
+| two tabs converting at once | both finished, same output |
+| reload mid-work | the page starts empty; nothing is stored, so nothing is lost or resumed (the app keeps no state, which is what the help says) |
+| storage blocked / quota | localStorage works here; quota 10.8 GB; the app stores nothing itself |
+
+Defects found and fixed in this pass:
+
+1. File details claimed "saved" when every box was empty, and wrote empty strings over the file's metadata. Now it refuses and says nothing was typed.
+2. The metadata read could land after the reader started typing and replace what they wrote. A field is now only filled if it is untouched.
+3. An unsupported pair surfaced as the English-only "Unsupported: pdf > pdf". Now a bilingual message that names both formats.
+4. At 320 px the header row was 13 px too wide, so the page scrolled sideways. The bar now wraps under 400 px.
