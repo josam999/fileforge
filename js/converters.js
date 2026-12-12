@@ -471,6 +471,7 @@
   }
 
   var MSG_IMAGE = 'هذا الملف PDF صور ممسوحة ضوئيًا بلا طبقة نص، فلا يمكن تحويله إلى Word أو TXT مباشرة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح (عربي/إنجليزي)، أو استخدم Google Drive ثم Google Docs. / This PDF is scanned page images with no text layer, so it cannot be converted to Word or TXT directly. Use the OCR button below to read the text inside your browser (Arabic/English), or use Google Drive then Google Docs.';
+  var MSG_STAMP = 'لا يوجد في هذا الملف نص يمكن تحويله: النص الموجود فيه ختم أو رابط يتكرر في كل صفحة، والملف في الغالب صور ممسوحة. اضغط زر OCR بالأسفل ليقرأ الموقع النص داخل المتصفح. / There is no text here to convert: the only text is a stamp or a link that repeats on every page, which usually means the pages are scanned images. Use the OCR button below to read it inside your browser.';
   var MSG_FONT = 'نص هذا الملف غير قابل للاستخراج لأن خطوطه لا تحتوي خريطة يونيكود صحيحة (يظهر رموزًا غير مقروءة). لا يمكن تحويله بشكل موثوق. / The text in this PDF cannot be extracted because its fonts have no usable Unicode map (it comes out as unreadable symbols).';
   var MSG_PW = 'هذا الملف PDF محمي بكلمة مرور، لذلك لا يمكن فتحه أو تحويله بدون كلمة السر. افتحه في قارئ PDF وأزل الحماية (أو احفظ نسخة بدون كلمة سر) ثم أعد المحاولة. / This PDF is password-protected, so it cannot be opened or converted without the password. Remove the protection or save an unprotected copy, then try again.';
   var MSG_BADPDF = 'هذا الملف ليس PDF صالحًا: إما أن الملف تالف أو أن امتداده خاطئ وليس ملف PDF حقيقي. افتحه في قارئ PDF للتأكد، أو استخدم الملف الأصلي. / This file is not a valid PDF: it is damaged, or its extension is wrong and it is not really a PDF. Open it in a PDF reader to check, or use the original file.';
@@ -482,7 +483,19 @@
   var MSG_NOFILES = 'لم تختر أي ملف. / No files selected.';
   var MSG_NEED2 = 'الدمج يحتاج ملفين PDF على الأقل. / Merging needs at least two PDF files.';
   var URLISH = /(https?:\/\/|www\.|[a-z0-9-]+\.(com|net|org|info|co|io|me|ly|app|blog|site|xyz)\b)/i;
-  function normLine(t) { return t.replace(/[\s\d\u0660-\u0669]+/g, '').toLowerCase(); }
+  /* Whitespace only: the digits stay. Stripping them made every line that differs only
+     in its numbers - an invoice number, a page number, a date, an amount - normalise to
+     the same key, so the repetition rule below threw all of them away and a page of real
+     text looked like a page with no text at all. */
+  function normLine(t) { return t.replace(/\s+/g, '').toLowerCase(); }
+  /* Two questions, answered separately, because they are different questions.
+     1. Does this page carry text at all? That is counted from every line, before the
+        repetition and URL rules, and it is the only thing that may say "scanned".
+     2. After a stamp or a link that repeats on every page is set aside, is there anything
+        worth converting? If not, the file is not scanned - it just has nothing but the
+        stamp - and saying "scanned" would be a guess about a file that does have text.
+     Counting letters rather than characters was the other half of the bug: a page whose
+     text is a column of numbers has a text layer and used to score zero. */
   function checkExtractable(r) {
     var n = r.pages.length, counts = {};
     if (global.FF_DEBUG) console.log('check', n);
@@ -490,29 +503,32 @@
       var seen = {};
       pg.lines.forEach(function (l) { var k = normLine(l.text); if (k && !seen[k]) { seen[k] = 1; counts[k] = (counts[k] || 0) + 1; } });
     });
-    var real = 0, bad = 0, total = 0, pageReal = [];
+    var real = 0, bad = 0, total = 0, pageReal = [], pageAny = [];
     r.pages.forEach(function (pg) {
-      var pr = 0;
+      var pr = 0, any = 0;
       pg.lines.forEach(function (l) {
+        var chars = (l.text.match(/[A-Za-z0-9\u0660-\u0669\u06F0-\u06F9\u0600-\u06FF\u0750-\u077F]/g) || []).length;
+        any += chars;
         var k = normLine(l.text);
         var repeated = n >= 2 && counts[k] >= Math.max(2, Math.ceil(n * 0.4));
         if (repeated || URLISH.test(l.text)) return;
-        var letters = (l.text.match(/[A-Za-z\u0600-\u06FF\u0750-\u077F]/g) || []).length;
         var junk = (l.text.match(/[\uE000-\uF8FF\uFFFD\u0000-\u0008\u000E-\u001F]/g) || []).length;
-        real += letters; pr += letters; bad += junk; total += l.text.length;
+        real += chars; pr += chars; bad += junk; total += l.text.length;
       });
-      pageReal.push(pr);
+      pageReal.push(pr); pageAny.push(any);
     });
     if (total > 20 && bad / total > 0.25) throw codedError(MSG_FONT, 'PDF_FONT');
-    // Image-only rule: refuse only when nearly every page is empty of real text.
-    // Watermark URLs and lines repeated on most pages do not count as text.
     var FLOOR = 6;
     if (n <= 2) {
-      if (real === 0) throw codedError(MSG_IMAGE, 'IMAGE_PDF');
+      var any2 = pageAny.reduce(function (a, c) { return a + c; }, 0);
+      if (any2 === 0) throw codedError(MSG_IMAGE, 'IMAGE_PDF');
+      if (real === 0) throw codedError(MSG_STAMP, 'PDF_STAMP');
       return;
     }
+    var empty = pageAny.filter(function (c) { return c < 2; }).length;
+    if (empty / n >= 0.8) throw codedError(MSG_IMAGE, 'IMAGE_PDF');
     var blank = pageReal.filter(function (c) { return c < FLOOR; }).length;
-    if (blank / n >= 0.8 && real < 20) throw codedError(MSG_IMAGE, 'IMAGE_PDF');
+    if (blank / n >= 0.8 && real < 20) throw codedError(MSG_STAMP, 'PDF_STAMP');
   }
 
   function pdfToText(file, o) {
