@@ -73,8 +73,16 @@ input[type=range]{accent-color:var(--p)}
 
 /* PDF tools */
 .ptools .tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 16px}
-@media (min-width:520px){.ptools .tabs{grid-template-columns:repeat(4,auto);justify-content:start}}
+/* A pill that is squeezed below its own text gets an ellipsis, and the longest
+   labels (145px) were cut at 520, 1080-1120 and 320. The strip now wraps: every
+   tab keeps its natural width and the row breaks instead of the word. */
+@media (min-width:520px){.ptools .tabs{display:flex;flex-wrap:wrap;justify-content:flex-start}}
+.ptools .tab{flex:0 0 auto}
 .ptools .tab{border:1px solid var(--line,#e5e7eb);background:#fff;color:inherit;padding:9px 12px;border-radius:999px;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* two equal columns on a phone are narrower than the longest label at 320, so there
+   the label wraps onto a second line rather than being clipped. This has to sit after
+   the rule above: a media query adds no specificity, so the later rule wins. */
+@media (max-width:519.98px){.ptools .tab{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}}
 .ptools .tab.on{background:var(--indigo,#4338ca);border-color:var(--indigo,#4338ca);color:#fff}
 .ptools .moreh{font-size:14px;font-weight:600;color:#6b7280;margin:6px 0 0}
 .ptools .tabs.more{margin-bottom:16px}
