@@ -41,7 +41,7 @@
       <svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#4338ca"/></linearGradient></defs><path d="M15 12h13l7 7v17a2 2 0 0 1-2 2H15a2 2 0 0 1-2-2V14a2 2 0 0 1 2-2z" fill="#fff" opacity=".95"/><path d="M28 12v7h7" fill="#c7d2fe"/><path d="M18 27h12M18 31h8" stroke="#4338ca" stroke-width="2.4" stroke-linecap="round"/></svg>
       <span>FileForge</span>
     </a>
-    <a class="btn ghost small" href="about.html">عن الأدوات</a>
+    <a class="btn ghost small" href="about.html" data-i18n="navAbout"></a>
     <a class="btn ghost small" href="help.html" data-i18n="helpLink"></a>
     <button id="langBtn" class="btn ghost small" type="button" aria-label="Language: English">English</button>
   </div>
@@ -168,6 +168,7 @@
         <input id="tPdfTarget" type="number" min="0" step="0.1" dir="ltr" placeholder="MB">
       </div>
       <p class="sizes" data-i18n="t_target_hint"></p>
+      <p class="muted" data-i18n="t_compress_hint"></p>
       <button class="btn primary" type="button" data-run="compress" data-i18n="t_compressRun"></button>
       <div class="tres" data-res="compress"></div>
     </div>
@@ -550,7 +551,7 @@
   </section>
 </main>
 
-<footer class="foot"><div class="wrap"><span data-i18n="foot"></span> <button id="instBtn" class="btn small" type="button" data-i18n="installBtn" style="display:none;margin-inline-start:10px"></button></div></footer>
+<footer class="foot"><div class="wrap"><span data-i18n="foot"></span> <button id="instBtn" class="btn small" type="button" data-i18n="installBtn" style="display:none;margin-inline-start:10px"></button> <button id="updBtn" class="btn small" type="button" data-i18n="updateReady" style="display:none;margin-inline-start:10px"></button></div></footer>
 
 <div id="instBox" class="instbox" hidden>
   <div class="instcard" role="dialog" aria-modal="true" aria-labelledby="instTitle">

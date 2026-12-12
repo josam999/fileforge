@@ -10,6 +10,17 @@
   var root = document.getElementById('pdfTools');
   if (!root || !input || !window.FF || !FF.tools) return;
 
+  /* Messages are written as "Arabic / English" so that one string serves both
+     languages. The interface shows only the half that matches what the reader
+     chose; the split is the first " / " that is followed by a Latin letter, so a
+     number like "3 / 12" inside the Arabic half stays where it is. */
+  function pickLang(msg) {
+    var str = String(msg == null ? '' : msg);
+    var m = str.match(/^(.*?)\s\/\s(?=[A-Za-z"'\u2018\u2019(])/);
+    if (!m) return str;
+    return curLang() === 'en' ? str.slice(m[0].length) : m[1];
+  }
+
   function fmt(b) {
     if (b < 1024) return b + ' B';
     if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
@@ -77,7 +88,7 @@
     box.innerHTML = '';
     var p = document.createElement('div');
     p.className = cls || '';
-    p.textContent = text;
+    p.textContent = pickLang(text);
     box.appendChild(p);
   }
 
@@ -176,7 +187,7 @@
     box.innerHTML = '';
     var d = document.createElement('div');
     d.className = 'bad';
-    d.textContent = (e && e.message) ? e.message : t('failed');
+    d.textContent = (e && e.message) ? pickLang(e.message) : t('failed');
     box.appendChild(d);
   }
 
@@ -268,7 +279,7 @@
           onProgress: p
         });
       } else if (tool === 'compare') {
-        if (!cmpOther) { btn.disabled = false; note('compare', t('t_need_other'), 'bad'); return; }
+        if (!cmpOther) { btn.disabled = false; note('compare', t('t_need_second'), 'bad'); return; }
         job = FF.tools.comparePdfs(files[0], cmpOther, { width: 420, onProgress: p });
       } else if (tool === 'longimg') {
         job = FF.tools.longImage(files[0], {
@@ -343,7 +354,7 @@
         } else if (r.note === 'pdf-inserted') {
           extra = document.createElement('div');
           extra.className = 'sizes';
-          extra.textContent = (r.inserted || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_inserted');
+          extra.textContent = (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + (r.inserted || 0) + ' ' + t('t_inserted') + ' \u00b7 ' + t('n_pdf_inserted');
         } else if (r.note === 'pdf-meta') {
           extra = document.createElement('div');
           extra.className = 'sizes';
@@ -820,12 +831,18 @@
     FF.tools.formFields(file).then(function (r) {
       if (!r.count) { note('forms', t('t_no_fields'), 'sizes'); return; }
       ui.hidden = false;
+      /* An XFA form carries its fields twice: once as the AcroForm fields this
+         page can fill, once as an XFA layer that the PDF library drops when it
+         saves. Saying so beforehand is better than a copy that opens looking
+         different from the original. */
+      if (r.xfa) note('forms', t('t_xfa_note'), 'sizes');
       r.fields.forEach(function (f, i) {
         var d = document.createElement('div');
         d.className = 'fld' + (f.type === 'check' ? ' fldcheck' : '');
         var lab = document.createElement('label');
         lab.setAttribute('for', 'ff' + i);
-        lab.textContent = f.name;
+        lab.textContent = f.label || f.name;
+        lab.title = f.name;
         var typ = document.createElement('span');
         typ.className = 'fldtype';
         typ.textContent = ' \u00b7 ' + t('t_ftype_' + f.type);
@@ -882,6 +899,7 @@
       var extra = document.createElement('div');
       extra.className = 'sizes';
       var msg = (r.drawn && r.drawn.length) ? t('n_pdf_filled_drawn') : t('n_pdf_filled');
+      if (!(r.filled || 0)) { note('forms', t('t_nothing_filled'), 'bad'); return; }
       extra.textContent = (r.filled || 0) + ' ' + t('t_fields_filled') + ' \u00b7 ' + msg;
       showResult('forms', r, extra);
     }).catch(function (e) { fail('forms', e); }).then(function () { formsRun.disabled = false; });

@@ -290,11 +290,19 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () {
     navigator.serviceWorker.register('sw.js').catch(function () {});
   });
-  var reloaded = false;
+  /* A new version used to reload the page by itself. That reload can land in the
+     middle of a conversion and throw the work away, and if two updates arrive
+     close together it can repeat. The page now stays as it is and offers a
+     button, so the reload happens when the person is ready for it. */
+  function offerUpdate() {
+    var btn = document.getElementById('updBtn');
+    if (!btn) return;
+    btn.style.display = '';
+    btn.onclick = function () { location.reload(); };
+  }
   navigator.serviceWorker.addEventListener('controllerchange', function () {
-    if (!hadController || reloaded) return;
-    reloaded = true;
-    location.reload();
+    if (!hadController) { hadController = true; return; }
+    offerUpdate();
   });
 }
 

@@ -50,6 +50,7 @@
     <li>الدمج يجمع عدة ملفات في ملف واحد بترتيب تختاره.</li>
     <li>التقسيم ينشئ ملفًا لكل صفحة، أو ملفًا واحدًا بالصفحات التي تكتبها مثل <span dir="ltr">1-3,5</span>، أو ملفًا منفصلًا لكل نطاق (علامة «ملف منفصل لكل نطاق»).</li>
     <li>الترتيب يتيح حذف صفحة أو تدويرها أو تحريكها، ثم بناء ملف جديد.</li>
+    <li class="lim">منزلق الجودة يؤثر في الصور داخل الملف، فملف نصي بلا صور لا يكاد يتغير حجمه معه؛ لتحديد حجم معين استخدم «الحجم المستهدف».</li>
     <li class="lim">الضغط يعيد رسم كل صفحة كصورة، لذلك النص يصبح غير قابل للتحديد، وقد يكبر الملف إذا كان أصله نصيًا خفيفًا.</li>
     <li>يمكنك أيضًا كتابة حجم مستهدف بالميجابايت، فيجرّب الموقع عدة جودات ومقاسات حتى يصل إليه أو يخبرك بأصغر حجم أمكن الوصول إليه.</li>
     <li class="lim">الضغط إلى حجم صغير جدًا يحتاج عدة محاولات، وكل محاولة ترسم الملف كله، فالملفات الطويلة ستكون أبطأ على الهاتف.</li>
@@ -96,7 +97,8 @@
   <ul>
     <li>يستخرج الصور المخزّنة داخل الملف كما هي بجودتها الأصلية، لا صورًا للصفحات.</li>
     <li>صور JPEG تخرج كما هي، والصور المضغوطة الأخرى تخرج PNG. أكثر من صورة تُجمع في ZIP.</li>
-    <li class="lim">الصور المقنّعة (بشفافية أو قناع) والصور بصيغ قديمة مثل JPEG 2000 وCCITT تُترك، ويُخبرك العدد. ملف بلا صور يخبرك بذلك بدل إنشاء ملف فارغ.</li>
+    <li>الصور التي تحمل قناعًا شفافًا (كالرسومات والشعارات) تُجمع مع قناعها فتخرج بخلفية شفافة صحيحة، لا بمربع أبيض.</li>
+    <li class="lim">الصور بصيغ قديمة مثل JPEG 2000 وCCITT تُترك، ويُخبرك العدد. ملف بلا صور يخبرك بذلك بدل إنشاء ملف فارغ.</li>
   </ul>
   <h3>حجب المحتوى (Redaction)</h3>
   <ul>
@@ -129,7 +131,8 @@
   <h3>أرقام الصفحات والعلامة المائية</h3>
   <ul>
     <li>أرقام الصفحات في أعلى أو أسفل الصفحة، وبأرقام عربية أو إنجليزية إن أردت.</li>
-    <li>العلامة المائية نص تختاره، بشفافية وحجم يمكن ضبطهما.</li>
+    <li>الرقم يُكتب كنص حقيقي بخط مضمّن في الملف، فيمكن تحديده وبحثه ونسخه، ويبقى حادًا عند أي تكبير.</li>
+    <li>العلامة المائية نص تختاره، بشفافية وحجم يمكن ضبطهما، وتُكتب أيضًا كنص مائل قابل للتحديد، والعربية فيها بحروف متصلة وباتجاه صحيح.</li>
     <li class="lim">الأرقام والعلامة المائية تُرسم فوق الصفحة، فإن كانت الصفحة داكنة قد لا تظهر بوضوح.</li>
   </ul>
   <h3>التوقيع على PDF</h3>
@@ -143,7 +146,8 @@
   <h3>تعبئة نماذج PDF</h3>
   <ul>
     <li>أضف ملفًا فيه حقول نموذج، فتظهر كل الحقول: نص، ومربع اختيار، وقائمة اختيار.</li>
-    <li>املأ الحقول بالعربية أو الإنجليزية ثم نزّل نسخة.</li>
+    <li>املأ الحقول بالعربية أو الإنجليزية ثم نزّل نسخة. إن لم تكتب شيئًا فلا يُعرض زر التنزيل، لأن النسخة ستكون مطابقة للأصل.</li>
+    <li class="lim">بعض النماذج تحمل طبقة XFA إلى جانب الحقول، والموقع يملأ الحقول ويحفظها فقط ولا يحتفظ بطبقة XFA، فقد تبدو النسخة المحفوظة مختلفة قليلًا، وقد يظهر اسم الحقل مختصرًا مثل f1_01 لأن وصفه في تلك الطبقة.</li>
     <li class="lim">القيم العربية تُرسم فوق الحقل كصورة، لأن حقول PDF لا تدعم العربية مباشرة. الناتج نسخة مسطّحة، أي أن الحقول لم تعد قابلة للتعديل بعد الحفظ.</li>
     <li class="lim">إذا لم يكن في الملف حقول، سيخبرك الموقع بذلك بوضوح. الحقول المرسومة داخل صورة أو مستند ممسوح ضوئيًا لا يمكن تعبئتها.</li>
   </ul>
@@ -191,6 +195,7 @@
       <li>Merge joins several files into one in the order you set.</li>
       <li>Split makes one file per page, one file holding the pages you type such as 1-3,5, or a separate file for each range (the "one file per range" box).</li>
       <li>Organize lets you delete, rotate or move pages, then build a new file.</li>
+      <li class="lim">The quality slider works on the images inside the file, so a PDF that is text only barely changes size with it; use the target size instead when you need a number.</li>
       <li class="lim">Compression redraws every page as an image, so text stops being selectable, and a light text PDF can even grow.</li>
       <li>You can also type a target size in megabytes: the tool tries several qualities and scales until it gets there, or tells you the smallest it managed.</li>
       <li class="lim">A very small target takes several passes, and each pass draws the whole file, so a long document is slower on a phone.</li>
@@ -237,7 +242,8 @@
     <ul>
       <li>Pulls out the images stored inside the file at their own quality, not pictures of the pages.</li>
       <li>JPEG images come out as they are and other compressed images come out as PNG. More than one arrives as a ZIP.</li>
-      <li class="lim">Masked images (transparency or a mask) and older formats such as JPEG 2000 and CCITT are left out, and the count tells you how many. A file with no images says so instead of producing an empty download.</li>
+      <li>An image that carries a soft mask (a diagram or a logo with a transparent background) is combined with its mask, so it comes out with real transparency instead of a white box.</li>
+      <li class="lim">Older formats such as JPEG 2000 and CCITT are left out, and the count tells you how many. A file with no images says so instead of producing an empty download.</li>
     </ul>
     <h3>Redact</h3>
     <ul>
@@ -270,7 +276,8 @@
     <h3>Page numbers and watermark</h3>
     <ul>
       <li>Page numbers go at the top or bottom, with Arabic or Latin digits if you want.</li>
-      <li>The watermark is text you choose, with adjustable opacity and size.</li>
+      <li>The number is written as real text with a font embedded in the file, so it can be selected, searched and copied, and it stays sharp at any zoom.</li>
+      <li>The watermark is text you choose, with adjustable opacity and size. It is written as rotated text too, selectable like the rest of the page, and Arabic in it comes out with joined letters in the right direction.</li>
       <li class="lim">Both are drawn over the page, so on a dark page they may be hard to see.</li>
     </ul>
     <h3>Sign a PDF</h3>
@@ -283,7 +290,8 @@
     </ul>
     <h3>Fill PDF forms</h3>
     <ul>
-      <li>Add a file with form fields and every field appears: text, checkbox, choice list.</li>
+      <li>Add a file with form fields and every field appears: text, checkbox, choice list. A field shows the description its author wrote, or its short name if there is none.</li>
+      <li class="lim">Some forms, US tax forms among them, also carry an XFA layer. The fields are filled and saved, but that layer is not kept, so the saved copy can look slightly different from the original and a field can keep a short name like f1_01.</li>
       <li>Fill them in Arabic or English and download a copy.</li>
       <li class="lim">Arabic values are drawn over the field as an image, because PDF form fields do not carry Arabic directly. The result is a flattened copy: the fields can no longer be edited after saving.</li>
       <li class="lim">If the file has no fields, the page says so plainly. Fields drawn inside an image or a scanned document cannot be filled.</li>

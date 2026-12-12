@@ -108,9 +108,16 @@
   function u8(s) { return new TextEncoder().encode(s); }
 
   /* ---------- PDF ---------- */
+  /* pdf.js falls back to a main-thread worker and warns when the worker URL is
+     not set, so it is set here as well as at load time: whichever path opens a
+     document first, the worker is configured. */
+  function pdfOpen(opts) {
+    try { pdfjsLib.GlobalWorkerOptions.workerSrc = ROOT + 'vendor/pdf.worker.min.js'; } catch (e) {}
+    return pdfjsLib.getDocument(opts);
+  }
   function openPdf(file) {
     return libs.pdf().then(function () { return readBuf(file); }).then(function (buf) {
-      return pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch(function (e) {
+      return pdfOpen({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch(function (e) {
         if (e && (e.name === 'PasswordException' || /password/i.test(e.message || ''))) throw codedError(MSG_PW, 'PDF_LOCKED');
         if (e && /invalid pdf|missing pdf|unexpected end|no pdf header|invalid header|bad xref|not a pdf|invalid|corrupt/i.test((e.name || '') + ' ' + (e.message || ''))) throw codedError(MSG_BADPDF, 'PDF_INVALID');
         throw e;
@@ -1582,7 +1589,17 @@
         var p;
         if (fmt === 'png') p = canvasBlob(c, 'image/png');
         else if (fmt === 'jpg') p = canvasBlob(c, 'image/jpeg', q);
-        else if (fmt === 'webp') p = canvasBlob(c, 'image/webp', q);
+        else if (fmt === 'webp') {
+          /* WebP at the default quality can come out larger than the JPEG it
+             came from. If that happens the quality steps down once, and the
+             smaller of the two is kept. */
+          p = canvasBlob(c, 'image/webp', q).then(function (b) {
+            if (ext(file.name) === 'webp' || b.size < file.size) return b;
+            return canvasBlob(c, 'image/webp', Math.min(q, 0.6)).then(function (b2) {
+              return (b2 && b2.size < b.size) ? b2 : b;
+            });
+          });
+        }
         else if (fmt === 'bmp') p = Promise.resolve(encodeBmp(c));
         else if (fmt === 'svg') {
           p = canvasBlob(c, 'image/png').then(function (b) { return b.arrayBuffer(); }).then(function (ab) {
@@ -2356,7 +2373,7 @@
     }).then(function (ab) {
       var bytes = new Uint8Array(ab);
       return global.FFTIFF.decode(bytes, function (pdfBytes) {
-        return pdfjsLib.getDocument({ data: pdfBytes, isEvalSupported: false }).promise.then(function (doc) {
+        return pdfOpen({ data: pdfBytes, isEvalSupported: false }).promise.then(function (doc) {
           var canvases = [], chain = Promise.resolve();
           for (var p = 1; p <= doc.numPages; p++) (function (p) {
             chain = chain.then(function () { return doc.getPage(p); }).then(function (page) {
@@ -2822,36 +2839,129 @@
       });
     }).catch(function (e) { throw pdfLibFail(e); });
   }
+
+  /* ---------- real text inside the PDF (page numbers, watermark) ----------
+     A PNG of the digits cannot be selected, searched or copied, and it puts an
+     image on every page. pdf-lib can write real text, but only with an embedded
+     font: its own fonts are Latin-1 and have no Arabic. Tajawal is already the
+     font of the interface, so the same shapes go into the PDF, and fontkit is
+     what pdf-lib uses to turn a string into glyphs. */
+  var MSG_FONT_FAIL = '\u062a\u0639\u0630\u0631 \u062a\u062c\u0647\u064a\u0632 \u062e\u0637 \u0627\u0644\u0646\u0635\u060c \u0641\u0644\u0645 \u064a\u064f\u0643\u062a\u0628 \u0627\u0644\u0631\u0642\u0645 \u0643\u0646\u0635. \u0623\u0639\u062f \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0635\u0641\u062d\u0629 \u0648\u062d\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649. / Could not prepare the text font, so nothing was written as text. Reload the page and try again.';
+  var MSG_NEED_WM_TEXT = '\u0627\u0643\u062a\u0628 \u0646\u0635 \u0627\u0644\u0639\u0644\u0627\u0645\u0629 \u0627\u0644\u0645\u0627\u0626\u064a\u0629 \u0623\u0648\u0644\u064b\u0627. / Type the watermark text first.';
+  var fontBytesCache = {};
+  function fontBytes(weight) {
+    var key = weight === 'bold' ? 'bold' : 'regular';
+    if (fontBytesCache[key]) return fontBytesCache[key];
+    var file = key === 'bold' ? 'fonts/tajawal-700.ttf' : 'fonts/tajawal-400.ttf';
+    fontBytesCache[key] = fetch(ROOT + file).then(function (r) {
+      if (!r.ok) throw new Error('font ' + r.status);
+      return r.arrayBuffer();
+    }).then(function (ab) { return new Uint8Array(ab); });
+    return fontBytesCache[key];
+  }
+  function pdfFont(PDFLib, doc, weight) {
+    var key = weight === 'bold' ? 'bold' : 'regular';
+    doc.__ffFonts = doc.__ffFonts || {};
+    if (doc.__ffFonts[key]) return Promise.resolve(doc.__ffFonts[key]);
+    return Promise.all([loadScript('vendor/fontkit.umd.min.js'), fontBytes(key)]).then(function (r) {
+      var fk = global.fontkit;
+      if (!fk) throw codedError(MSG_FONT_FAIL, 'FONT_FAIL');
+      if (!doc.__ffFk) { doc.registerFontkit(fk); doc.__ffFk = 1; }
+      return doc.embedFont(r[1], { subset: true }).then(function (f) { doc.__ffFonts[key] = f; return f; });
+    }).catch(function (e) {
+      if (e && e.code === 'FONT_FAIL') throw e;
+      throw codedError(MSG_FONT_FAIL, 'FONT_FAIL');
+    });
+  }
+  var AR_LETTER = /[\u0621-\u063A\u0641-\u064A\u066E-\u06D3\u06FA-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+  function hasArabicLetters(s) { return AR_LETTER.test(String(s || '')); }
+  /* pdf-lib gives the whole string to fontkit, and fontkit's Arabic shaper turns
+     a run of digits around: 12 in Arabic-Indic digits comes out reversed. Arabic
+     words have to be drawn as one run or the letters do not join, so the string
+     is cut into runs here: Arabic runs go in whole, digits and punctuation one
+     character at a time. */
+  function textRuns(s) {
+    var out = [], cur = null;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      var kind = AR_LETTER.test(ch) ? 'a' : 'o';
+      if (!cur || cur.kind !== kind) { cur = { kind: kind, text: '' }; out.push(cur); }
+      cur.text += ch;
+    }
+    return out;
+  }
+  function charWidth(font, ch, size) {
+    try { return font.widthOfTextAtSize(ch, size); } catch (e) { return size * 0.5; }
+  }
+  function runWidth(font, run, size) {
+    if (run.kind === 'a') {
+      try { return font.widthOfTextAtSize(run.text, size); } catch (e) { return size * 0.5 * run.text.length; }
+    }
+    var w = 0;
+    for (var i = 0; i < run.text.length; i++) w += charWidth(font, run.text.charAt(i), size);
+    return w;
+  }
+  function measureRich(font, text, size) {
+    return textRuns(text).reduce(function (a, r) { return a + runWidth(font, r, size); }, 0);
+  }
+  function drawRichText(page, text, o) {
+    var font = o.font, size = o.size, rot = o.rotate || 0;
+    var runs = textRuns(text);
+    var widths = runs.map(function (r) { return runWidth(font, r, size); });
+    var total = widths.reduce(function (a, b) { return a + b; }, 0);
+    var startX = o.x;
+    if (o.align === 'center') startX = o.x - total / 2;
+    else if (o.align === 'right') startX = o.x - total;
+    var a = rot * Math.PI / 180;
+    function place(px, py) {
+      if (!rot) return { x: px, y: py };
+      var dx = px - o.x, dy = py - o.y;
+      return { x: o.x + dx * Math.cos(a) - dy * Math.sin(a), y: o.y + dx * Math.sin(a) + dy * Math.cos(a) };
+    }
+    var order = runs.map(function (r, i) { return i; });
+    if (hasArabicLetters(text)) order.reverse();
+    var cursor = startX;
+    order.forEach(function (i) {
+      var run = runs[i], pos = place(cursor, o.y);
+      if (run.kind === 'a') {
+        page.drawText(run.text, { x: pos.x, y: pos.y, size: size, font: font, color: o.color, opacity: o.opacity == null ? 1 : o.opacity, rotate: o.PDFLib.degrees(rot) });
+      } else {
+        var cx = cursor;
+        for (var k = 0; k < run.text.length; k++) {
+          var ch = run.text.charAt(k);
+          var p2 = place(cx, o.y);
+          page.drawText(ch, { x: p2.x, y: p2.y, size: size, font: font, color: o.color, opacity: o.opacity == null ? 1 : o.opacity, rotate: o.PDFLib.degrees(rot) });
+          cx += charWidth(font, ch, size);
+        }
+      }
+      cursor += widths[i];
+    });
+  }
+
   function addPageNumbers(file, o) {
     o = o || {};
     var pos = o.position || 'bottom-center';
     var start = (o.start === '' || o.start == null) ? 1 : Math.max(0, +o.start || 0);
     var style = o.style || 'n';           // n, n-of-total, dash
     var arabic = !!o.arabicDigits;
-    return Promise.all([loadPdfLib(), fontReady()]).then(function (r) {
-      var PDFLib = r[0];
+    var size = Math.max(8, Math.min(36, +o.size || 12));
+    return loadPdfLib().then(function (PDFLib) {
       return pdfPagesReady(PDFLib, file).then(function (doc) {
-        var pages = doc.getPages();
-        var total = start + pages.length - 1;
-        var chain = Promise.resolve();
-        pages.forEach(function (page, idx) {
-          chain = chain.then(function () {
+        return pdfFont(PDFLib, doc, 'regular').then(function (font) {
+          var pages = doc.getPages();
+          var total = start + pages.length - 1;
+          var color = PDFLib.rgb(0.2, 0.2, 0.2);
+          var margin = 24;
+          pages.forEach(function (page, idx) {
             var n = start + idx;
             var label = style === 'n-of-total' ? n + ' / ' + total : style === 'dash' ? '- ' + n + ' -' : String(n);
             if (arabic) label = arDigits(label);
-            return textPng(label, { size: 78, color: '#333333', pad: 24 }).then(function (img) {
-              return readBlob(img.blob).then(function (buf) { return doc.embedPng(new Uint8Array(buf)); }).then(function (png) {
-                var pw = page.getWidth(), ph = page.getHeight();
-                var margin = 16;
-                var w = png.width / 3, h = png.height / 3;
-                var x = pos.indexOf('left') >= 0 ? margin : pos.indexOf('right') >= 0 ? pw - w - margin : (pw - w) / 2;
-                var y = pos.indexOf('top') === 0 ? ph - h - margin + 4 : margin - 4;
-                page.drawImage(png, { x: x, y: y, width: w, height: h, opacity: 1 });
-              });
-            });
+            var w = measureRich(font, label, size);
+            var pw = page.getWidth(), ph = page.getHeight();
+            var x = pos.indexOf('left') >= 0 ? margin : pos.indexOf('right') >= 0 ? pw - w - margin : (pw - w) / 2;
+            var y = pos.indexOf('top') === 0 ? ph - size - margin : margin;
+            drawRichText(page, label, { x: x, y: y, size: size, font: font, color: color, PDFLib: PDFLib });
           });
-        });
-        return chain.then(function () {
           return doc.save().then(function (bytes) {
             var blob = blobOf(bytes, 'application/pdf');
             return { blob: blob, name: base(file.name) + '-numbered.pdf', note: 'pdf-numbers', pages: pages.length, after: blob.size, before: file.size };
@@ -2863,29 +2973,35 @@
   function addWatermark(file, o) {
     o = o || {};
     var text = String(o.text || '').trim();
-    if (!text) return Promise.reject(codedError(MSG_NEEDPW, 'NEED_TEXT'));
+    if (!text) return Promise.reject(codedError(MSG_NEED_WM_TEXT, 'NEED_TEXT'));
     var opacity = Math.max(0.05, Math.min(0.6, o.opacity == null ? 0.18 : +o.opacity));
     var size = Math.max(12, Math.min(120, o.size || 48));
-    return Promise.all([loadPdfLib(), fontReady()]).then(function (r) {
-      var PDFLib = r[0];
-      return textPng(text, { size: size * 2, color: '#000000', pad: 20, weight: '700', rotateDeg: -45 }).then(function (img) {
-        return pdfPagesReady(PDFLib, file).then(function (doc) {
-          return readBlob(img.blob).then(function (buf) {
-            return doc.embedPng(new Uint8Array(buf)).then(function (png) {
-              doc.getPages().forEach(function (page) {
-                var pw = page.getWidth(), ph = page.getHeight();
-                var diag = Math.sqrt(pw * pw + ph * ph);
-                var scale = Math.min(0.5, (diag * 0.72) / png.width);
-                var w = png.width * scale, h = png.height * scale;
-                page.drawImage(png, {
-                  x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h, opacity: opacity
-                });
-              });
-              return doc.save().then(function (bytes) {
-                var blob = blobOf(bytes, 'application/pdf');
-                return { blob: blob, name: base(file.name) + '-watermark.pdf', note: 'pdf-watermark', pages: doc.getPageCount(), after: blob.size, before: file.size };
-              });
-            });
+    var angle = 45;
+    return loadPdfLib().then(function (PDFLib) {
+      return pdfPagesReady(PDFLib, file).then(function (doc) {
+        return pdfFont(PDFLib, doc, 'bold').then(function (font) {
+          var black = PDFLib.rgb(0, 0, 0);
+          doc.getPages().forEach(function (page) {
+            var pw = page.getWidth(), ph = page.getHeight();
+            var diag = Math.sqrt(pw * pw + ph * ph);
+            /* A long watermark has to fit across the page, so the size gives way
+               rather than the text running off both edges. */
+            var w = measureRich(font, text, size);
+            if (w > diag * 0.8) {
+              size = Math.max(8, size * (diag * 0.8) / w);
+              w = measureRich(font, text, size);
+            }
+            var a = angle * Math.PI / 180;
+            var ux = Math.cos(a), uy = Math.sin(a), vx = -Math.sin(a), vy = Math.cos(a);
+            var cx = pw / 2, cy = ph / 2;
+            var hw = w / 2, hh = size * 0.35;
+            var x = cx - hw * ux - hh * vx;
+            var y = cy - hw * uy - hh * vy;
+            drawRichText(page, text, { x: x, y: y, size: size, font: font, color: black, opacity: opacity, rotate: angle, PDFLib: PDFLib });
+          });
+          return doc.save().then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-watermark.pdf', note: 'pdf-watermark', pages: doc.getPageCount(), after: blob.size, before: file.size };
           });
         });
       });
@@ -2967,10 +3083,46 @@
     return Promise.all([loadPdfLib(), readBuf(file)]).then(function (r) {
       return pdfPagesReady(r[0], file).then(function (doc) {
         var L = r[0];
+        /* pdf-lib drops the XFA layer the first time the form is touched, so the
+           question has to be asked before getForm() is called. */
+        var xfa = false;
+        try {
+          var af0 = doc.catalog.lookupMaybe(L.PDFName.of('AcroForm'), L.PDFDict);
+          xfa = !!(af0 && af0.get(L.PDFName.of('XFA')));
+        } catch (e) { xfa = false; }
         var form = doc.getForm();
+        /* A form field's name is often a path ("topmostSubform[0].Page1[0].f1_01[0]").
+           What people recognise is the description the form author wrote (the
+           tooltip, /TU), or the short name at the end of the path, so that is what
+           the panel shows. The tooltip is sometimes a hex string, so it is decoded
+           rather than read as plain text. */
+        function pdfText(obj) {
+          if (!obj) return '';
+          var v = obj;
+          try { if (v && v.constructor && v.constructor.name === 'PDFRef') v = doc.context.lookup(v); } catch (e) {}
+          try { if (v && v.decodeText) return String(v.decodeText()); } catch (e) {}
+          try { return v && v.asString ? String(v.asString()) : ''; } catch (e) { return ''; }
+        }
+        function fieldLabel(f) {
+          var full = f.getName() || '';
+          var alt = '';
+          try {
+            var dict = f.acroField && f.acroField.dict;
+            if (dict) alt = pdfText(dict.get(L.PDFName.of('TU'))) || pdfText(dict.get(L.PDFName.of('TM')));
+            if (!alt && f.acroField && f.acroField.getWidgets) {
+              var ws = f.acroField.getWidgets();
+              for (var wi = 0; wi < ws.length && !alt; wi++) {
+                try { alt = pdfText(ws[wi].dict.get(L.PDFName.of('TU'))); } catch (e2) {}
+              }
+            }
+          } catch (e) { alt = ''; }
+          if (alt.trim()) return alt.trim();
+          var part = full.split('.').pop() || full;
+          return part.replace(/\[\d+\]$/, '') || full;
+        }
         var fields = form.getFields().map(function (f) {
           var t = fieldKind(L, f);
-          var info = { name: f.getName(), type: t, value: '', options: null, multiline: false };
+          var info = { name: f.getName(), label: fieldLabel(f), type: t, value: '', options: null, multiline: false };
           try {
             if (t === 'text') { info.value = f.getText() || ''; info.multiline = f.isMultiline(); }
             else if (t === 'check') { info.value = f.isChecked(); }
@@ -2979,7 +3131,7 @@
           } catch (e) { info.error = true; }
           return info;
         });
-        return { count: fields.length, fields: fields, pages: doc.getPageCount() };
+        return { count: fields.length, fields: fields, pages: doc.getPageCount(), xfa: xfa };
       });
     });
   }
@@ -4267,7 +4419,7 @@
       return pdfPagesReady(PDFLib, file).then(function (doc) {
         var ctx = doc.context;
         var Name = PDFLib.PDFName, Dict = PDFLib.PDFDict;
-        var seen = {}, out = [], skipped = {};
+        var seen = {}, out = [], skipped = {}, pending = [];
         function num(v) { try { return v == null ? 0 : +v.asNumber(); } catch (e) { return 0; } }
         /* Names come back as "/DCTDecode" from some pdf-lib builds and as
            "DCTDecode" from others, so the slash is stripped here rather than
@@ -4291,6 +4443,138 @@
           if (!v) return [];
           try { return v.asArray ? v.asArray().map(function (x) { return resolve(x); }) : [v]; } catch (e) { return [v]; }
         }
+        /* A figure on a page is usually two objects: a colour image and a
+           soft mask that says which pixels show through. Skipping every image
+           that carries a mask dropped exactly the pictures people wanted, so
+           the base image is decoded here and its mask is applied as alpha. */
+        function parmsOf(d, w, ch) {
+          try {
+            var dp = get(d, 'DecodeParms');
+            if (!dp || !dp.get) return null;
+            return {
+              Predictor: num(dp.get(Name.of('Predictor'))),
+              Colors: num(dp.get(Name.of('Colors'))) || ch,
+              Columns: num(dp.get(Name.of('Columns'))) || w,
+              BitsPerComponent: num(dp.get(Name.of('BitsPerComponent'))) || 8
+            };
+          } catch (e) { return null; }
+        }
+        function streamBytes(stream) {
+          try { return stream.contents || (stream.getContents ? stream.getContents() : null); } catch (e) { return null; }
+        }
+        function colorsOf(d) {
+          var cs = nm(get(d, 'ColorSpace'));
+          if (!cs) {
+            var ca = arrOf(d.get(Name.of('ColorSpace')));
+            if (ca.length) cs = nm(ca[0]);
+          }
+          return cs;
+        }
+        function toRGBA(d, stream, w, h) {
+          var filters = arrOf(d.get(Name.of('Filter'))).map(nm);
+          var cs = colorsOf(d);
+          var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
+          var bytes = streamBytes(stream);
+          if (!bytes) return Promise.resolve(null);
+          if (filters.length === 1 && filters[0] === 'DCTDecode') {
+            var blob = new Blob([bytes], { type: 'image/jpeg' });
+            var draw = function (img) {
+              var c = document.createElement('canvas');
+              c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+              var g = c.getContext('2d');
+              g.drawImage(img, 0, 0, c.width, c.height);
+              var id = g.getImageData(0, 0, c.width, c.height);
+              c.width = 0; c.height = 0;
+              return id;
+            };
+            if (typeof createImageBitmap === 'function') {
+              return createImageBitmap(blob).then(function (bmp) {
+                var id = draw(bmp);
+                try { bmp.close && bmp.close(); } catch (e) {}
+                return id;
+              }).catch(function () { return null; });
+            }
+            return new Promise(function (res) {
+              var img = new Image();
+              img.onload = function () { try { res(draw(img)); } catch (e) { res(null); } };
+              img.onerror = function () { res(null); };
+              img.src = URL.createObjectURL(blob);
+            });
+          }
+          if (bpc !== 8) return Promise.resolve(null);
+          var ch = cs === 'DeviceGray' ? 1 : (cs === 'DeviceRGB' || !cs) ? 3 : 0;
+          if (!ch) return Promise.resolve(null);
+          var raw;
+          if (!filters.length) raw = bytes;
+          else if (filters.length === 1 && filters[0] === 'FlateDecode') {
+            try { raw = zlib.unzlibSync(bytes); } catch (e) { return Promise.resolve(null); }
+          } else return Promise.resolve(null);
+          var parms = parmsOf(d, w, ch);
+          if (parms && parms.Predictor) {
+            try { raw = unpredict(raw, parms, ch, 8, w); } catch (e) { return Promise.resolve(null); }
+          }
+          if (raw.length < w * h * ch) return Promise.resolve(null);
+          var px = new Uint8ClampedArray(w * h * 4);
+          for (var i = 0; i < w * h; i++) {
+            if (ch === 3) { px[i * 4] = raw[i * 3]; px[i * 4 + 1] = raw[i * 3 + 1]; px[i * 4 + 2] = raw[i * 3 + 2]; }
+            else { px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = raw[i]; }
+            px[i * 4 + 3] = 255;
+          }
+          return Promise.resolve(new ImageData(px, w, h));
+        }
+        /* The soft mask is an 8-bit grey image: 0 is invisible, 255 is solid. */
+        function alphaOf(stream, w, h) {
+          try {
+            var d = stream.dict;
+            if (!d) return null;
+            var filters = arrOf(d.get(Name.of('Filter'))).map(nm);
+            var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
+            if (bpc !== 8) return null;
+            var bytes = streamBytes(stream);
+            if (!bytes) return null;
+            var raw;
+            if (!filters.length) raw = bytes;
+            else if (filters.length === 1 && filters[0] === 'FlateDecode') raw = zlib.unzlibSync(bytes);
+            else return null;
+            var parms = parmsOf(d, w, 1);
+            if (parms && parms.Predictor) raw = unpredict(raw, parms, 1, 8, w);
+            if (raw.length < w * h) return null;
+            return raw;
+          } catch (e) { return null; }
+        }
+        function compositeMasked(job) {
+          return toRGBA(job.d, job.stream, job.w, job.h).then(function (id) {
+            if (!id) { skipped.other = (skipped.other || 0) + 1; return null; }
+            var px = id.data, n = job.w * job.h;
+            if (job.soft) {
+              var alpha = alphaOf(job.soft, job.w, job.h);
+              if (!alpha) { skipped.other = (skipped.other || 0) + 1; return null; }
+              for (var i = 0; i < n; i++) px[i * 4 + 3] = alpha[i];
+            } else if (job.key) {
+              /* A colour-key mask names one colour that should disappear. */
+              var k = job.key;
+              var r0 = Math.round(k[0] * 255), r1 = Math.round(k[1] * 255);
+              var g0 = Math.round(k[2] * 255), g1 = Math.round(k[3] * 255);
+              var b0 = Math.round(k[4] * 255), b1 = Math.round(k[5] * 255);
+              for (var j = 0; j < n; j++) {
+                var o = j * 4;
+                if (px[o] >= r0 && px[o] <= r1 && px[o + 1] >= g0 && px[o + 1] <= g1 && px[o + 2] >= b0 && px[o + 2] <= b1) px[o + 3] = 0;
+              }
+            }
+            var c = document.createElement('canvas');
+            c.width = job.w; c.height = job.h;
+            c.getContext('2d').putImageData(id, 0, 0);
+            return new Promise(function (res) {
+              c.toBlob(function (b) { res(b); }, 'image/png');
+            }).then(function (blob) {
+              c.width = 0; c.height = 0;
+              if (!blob) { skipped.other = (skipped.other || 0) + 1; return null; }
+              return blob.arrayBuffer().then(function (buf) {
+                return { name: job.label + '.png', data: new Uint8Array(buf) };
+              });
+            });
+          }).catch(function () { skipped.other = (skipped.other || 0) + 1; return null; });
+        }
         doc.getPages().forEach(function (page, pi) {
           var res = page.node.Resources();
           if (!res) return;
@@ -4308,7 +4592,18 @@
             if (nm(d.get(Name.of('Subtype'))) !== 'Image') return;
             var mask = d.get(Name.of('ImageMask'));
             if (mask && String(mask) !== 'false') { skipped.mask = (skipped.mask || 0) + 1; return; }
-            if (d.get(Name.of('SMask')) || d.get(Name.of('Mask'))) { skipped.mask = (skipped.mask || 0) + 1; return; }
+            var softMask = null, keyMask = null;
+            try {
+              var smv = resolve(d.get(Name.of('SMask')));
+              if (smv && smv.dict) softMask = smv;
+              else {
+                var mkv = resolve(d.get(Name.of('Mask')));
+                if (mkv && mkv.asArray) {
+                  var ka = mkv.asArray().map(function (x) { return +x.asNumber(); });
+                  if (ka.length === 6) keyMask = ka;
+                }
+              }
+            } catch (e) { softMask = null; keyMask = null; }
             var w = num(d.get(Name.of('Width'))), h = num(d.get(Name.of('Height')));
             if (!w || !h || Math.min(w, h) < minSide) { skipped.small = (skipped.small || 0) + 1; return; }
             var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
@@ -4321,6 +4616,10 @@
             var bytes = stream.contents || (stream.getContents ? stream.getContents() : null);
             if (!bytes) { skipped.other = (skipped.other || 0) + 1; return; }
             var label = 'p' + (pi + 1) + '-' + safeName(key.replace(/^\//, ''), 'image');
+            if (softMask || keyMask) {
+              pending.push({ d: d, stream: stream, w: w, h: h, label: label, soft: softMask, key: keyMask });
+              return;
+            }
             if (filters.length === 1 && filters[0] === 'DCTDecode' && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray' || !cs)) {
               out.push({ name: label + '.jpg', data: bytes });
               return;
@@ -4362,6 +4661,11 @@
             skipped.other = (skipped.other || 0) + 1;
           });
         });
+        var chain = Promise.resolve();
+        pending.forEach(function (job) {
+          chain = chain.then(function () { return compositeMasked(job); }).then(function (f) { if (f) out.push(f); });
+        });
+        return chain.then(function () {
         if (!out.length) {
           var why = (skipped.mask ? 'masked ' : '') + (skipped.small ? 'tiny ' : '') + (skipped.other ? 'unsupported ' : '');
           throw codedError('لا توجد صور قابلة للاستخراج في هذا الملف' + (why ? ' (' + why.trim() + ')' : '') + '. / No extractable images in this file' + (why ? ' (' + why.trim() + ')' : '') + '.', 'NO_IMAGES');
@@ -4373,6 +4677,7 @@
         }
         return zipFiles(files).then(function (z) {
           return { blob: z, name: base(file.name) + '-images.zip', note: 'zip-images', count: files.length, skipped: skipped };
+        });
         });
       });
     }).catch(function (e) {

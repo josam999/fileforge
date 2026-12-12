@@ -547,3 +547,39 @@ Defects this pass found and fixed:
 3. The "no fillable fields" message now says that fields existing only in an XFA layer are not the AcroForm kind the site reads.
 
 Harness after the fixes: conversion matrix 69/69, PDF tools 16/16, UI flows 13/13, batch 2 7/7, batch 3 6/6, N-up 4/4, hostile documents 4/4.
+
+## Audit pass (ff-2026-12-12-7)
+
+The live site was audited by another agent; this pass fixes what it found, and runs the flows its report listed as untested. Each fix was checked on a real file, with the output opened and looked at.
+
+| Finding | Fix | How it was checked |
+|---|---|---|
+| Extract images returned nothing on a PDF with figures: images carrying a soft mask were counted as masked and skipped | the base image is decoded and combined with its mask into a PNG with real transparency; a colour-key mask is applied the same way | arXiv 1706.03762: 3 figures came out of the Transformer diagram page with transparent backgrounds, previously zero |
+| Page numbers were a PNG, so they could not be selected, searched or copied | drawn as text with Tajawal embedded and a ToUnicode map; Arabic-Indic digits covered | 36-page Arabic article: `pdftotext` reads "٢ / ٣٦" on the page, `pdffonts` shows the font embedded, the render shows the number centred at the foot |
+| Watermark was a PNG and added weight to every page | rotated text with fill opacity and the same embedded font | Arabic watermark "مسودة - نسخة غير نهائية" renders with joined letters in the right direction and extracts as text |
+| Crop: a mouse drag on the corner grip appeared not to resize the box | could not reproduce: with the grip actually on screen, a real mouse drag takes the box from 90% × 90% to 95% × 93%, and dragging the box moves it | driven with real mouse events at 1000×1400; the earlier failure came from dragging a grip that was outside the viewport |
+| Insert success line said "6 صفحة" for a 21-page result | shows the page count of the result and how many pages were added | unit check through the UI |
+| Compare showed the insert instruction when no second file was chosen | its own message | panel check |
+| Form fields showed raw XFA paths as labels; a download appeared when nothing was filled | label from the field description (/TU, hex-safe) or the short name; no download when nothing was typed | IRS 1040: 207 fields listed as f1_01..., the XFA notice appears, and an empty run says nothing was filled and offers no file |
+| Compress quality slider does nothing on a text PDF | the panel says so and points at the target size | read in the panel |
+| Error strings appeared in both languages at once | the message is split and only the reader's language is shown | Arabic UI shows Arabic only, English UI English only |
+| favicon.ico 404 | a real 3-size favicon.ico | served 200 |
+| JPG to WEBP grew the file at the default quality | one step down in quality if the result is bigger than the source, keeping the smaller | unit check |
+| Page-number style options read backwards in an RTL line | the numeric options are wrapped in left-to-right marks | rendered in the Arabic UI |
+| The site reloaded itself twice mid-test | no automatic reload: an "update ready" button appears instead, so a reload cannot land mid-conversion or repeat | code path reviewed; button shown on controllerchange |
+| pdf.js "No GlobalWorkerOptions.workerSrc" warning | the worker URL is set immediately before every getDocument, not only at load | console clean on a fresh run |
+| XFA warnings in the console | they come from pdf-lib dropping the XFA layer; the panel now says so before you fill | IRS 1040 |
+
+Flows the audit listed as untested, now run through the real UI:
+
+| Flow | Result |
+|---|---|
+| Sign by typing | typed "سامي جو", signature placed on page 1 of the 36-page article, text layer intact |
+| Redaction by drawing | real mouse drag marked a box on page 1; the box is black and `pdftotext` returns nothing for that page |
+| Organize | dragging page 1 to the fourth slot moved it: the output's first page is the original second page ("1 Introduction") |
+| Compress to a target size | 15-page paper, target 1 MB: 2.11 MB to 822.9 KB (62% smaller), target hit, warning that pages become images shown |
+| OCR on a real Arabic scan | 8-page 150 dpi scan of an Arabic book: 3,512 characters, mostly noise. The scan is a decorative colour cover and old two-column type; this is the limit of OCR on that page, not a code fault |
+| English UI past the hero | whole page in English, `dir=ltr`, no Arabic left in the tools panels; the one untranslated nav button ("عن الأدوات") was found and given an English label |
+| A tool panel at 390 px | all 21 panels measured: none overflows the viewport |
+
+Harness after the changes: conversion matrix 69/69, PDF tools 16/16, UI flows 13/13, batch 2 6/6 plus the expected refusal, batch 3 6/6, N-up 4/4, hostile documents 4/4.
