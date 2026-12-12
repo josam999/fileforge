@@ -19,8 +19,11 @@ const COMMITTED = [
   'flate-img.pdf', 'deck.pptx', 'sample.odt', 'sample.rtf'
 ];
 
-/* A baseline multi-page TIFF: uncompressed RGB, 3 pages. No library needed. */
-function makeTiff(pages = 3, w = 400, h = 520) {
+/* A baseline multi-page TIFF: uncompressed RGB, one image per page. The pixels come from
+   the page's canvas, which draws real text on them, so the OCR case can prove it reads a
+   multi-page TIFF rather than proving the site refuses an empty one. */
+function makeTiff(images, w, h) {
+  const pages = images.length;
   const ifdTags = 10;
   const ifdLen = 2 + ifdTags * 12 + 4;
   const ifdBase = 8;
@@ -46,32 +49,23 @@ function makeTiff(pages = 3, w = 400, h = 520) {
       else buf.writeUInt32LE(value, o + 8);
       o += 12;
     };
-    entry(256, 3, 1, w);            // ImageWidth
-    entry(257, 3, 1, h);            // ImageLength
-    entry(258, 3, 3, bpsBase + p * 6); // BitsPerSample -> out of line
-    entry(259, 3, 1, 1);            // Compression: none
-    entry(262, 3, 1, 2);            // Photometric: RGB
-    entry(273, 4, 1, data);         // StripOffsets
-    entry(277, 3, 1, 3);            // SamplesPerPixel
-    entry(278, 4, 1, h);            // RowsPerStrip
-    entry(279, 4, 1, pageBytes);    // StripByteCounts
-    entry(284, 3, 1, 1);            // PlanarConfiguration
+    entry(256, 3, 1, w);
+    entry(257, 3, 1, h);
+    entry(258, 3, 3, bpsBase + p * 6);
+    entry(259, 3, 1, 1);
+    entry(262, 3, 1, 2);
+    entry(273, 4, 1, data);
+    entry(277, 3, 1, 3);
+    entry(278, 4, 1, h);
+    entry(279, 4, 1, pageBytes);
+    entry(284, 3, 1, 1);
     buf.writeUInt32LE(p === pages - 1 ? 0 : ifd + ifdLen, o);
 
     buf.writeUInt16LE(8, bpsBase + p * 6);
     buf.writeUInt16LE(8, bpsBase + p * 6 + 2);
     buf.writeUInt16LE(8, bpsBase + p * 6 + 4);
 
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = data + (y * w + x) * 3;
-        const edge = x < 6 || y < 6 || x >= w - 6 || y >= h - 6;
-        const band = Math.floor(y / 40) % 2 === 0;
-        buf[i] = edge ? 20 : (band ? 240 : 210);
-        buf[i + 1] = edge ? 20 : 236;
-        buf[i + 2] = edge ? 30 : 220;
-      }
-    }
+    images[p].copy(buf, data, 0, pageBytes);
   }
   return buf;
 }
@@ -86,11 +80,12 @@ async function build(page) {
     if (!fs.existsSync(f)) throw new Error('missing committed fixture: ' + n);
     fx[n] = fs.readFileSync(f).toString('base64');
   }
-  const tiff = makeTiff();
+  const generated = await page.evaluate(() => window.__makeFixtures());
+  if (!generated.__tiffPages || !generated.__tiffPages.length) throw new Error('the page did not render the TIFF pages');
+  const tiff = makeTiff(generated.__tiffPages.map(x => Buffer.from(x, 'base64')), generated.__tiffW, generated.__tiffH);
+  delete generated.__tiffPages; delete generated.__tiffW; delete generated.__tiffH;
   fs.writeFileSync(path.join(DIR, 'multi.tiff'), tiff);
   fx['multi.tiff'] = tiff.toString('base64');
-
-  const generated = await page.evaluate(() => window.__makeFixtures());
   for (const k of Object.keys(generated)) {
     const buf = Buffer.from(generated[k], 'base64');
     fs.writeFileSync(path.join(DIR, k), buf);

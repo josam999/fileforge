@@ -21,7 +21,7 @@ window.__auditMatrix = async function () {
     if (want && head(r.u, want.length / 2) !== want) fail('wrong magic for ' + to + ': ' + head(r.u, 8));
   }
   async function convCase(file, to, opts, expectText) {
-    if (window.__NOOCR && /ocr/.test(to)) return;
+    if (window.__NOOCR && /ocr/.test(to)) { rec('matrix', file + ' -> ' + to, file, 'skipped in the fast run (NOOCR=1)', 'SKIP', 'not run: the fast script leaves OCR to the full run'); return; }
     await t('matrix', file + ' -> ' + to, file, expectText ? 'a valid ' + to + ' containing ' + expectText : 'a valid non-empty ' + to, async function () {
       var r = await convert(file, to, opts);
       checkKind(r, to);
@@ -60,7 +60,7 @@ window.__auditMatrix = async function () {
     ['ar-img.pdf','png',null],['ar-img.pdf','jpg',null],['ar-img.pdf','txt',null],['ar-img.pdf','docx',null],
     ['sample.txt','pdf',null],['sample.csv','pdf',null],['sample.html','pdf',null],
     ['sample.odt','pdf',null],['sample.odt','txt',null],['sample.rtf','pdf',null],['sample.rtf','txt',null],['deck.pptx','pdf',null],
-    ['photo.png','ocr-txt',null],['multi.tiff','ocr-txt',null],
+    ['photo.png','ocr-txt',null],['multi.tiff','ocr-txt',null,/TIFF/i],
     ['multi.tiff','pdf',null],['multi.tiff','png',null],['multi.tiff','jpg',null],
     ['form.pdf','png',null],['bookmarks.pdf','txt',null,/Page 1/],
     ['synth-a85-flate.pdf','png',null],['synth-icc-jpeg.pdf','png',null],['flate-img.pdf','png',null],['flate-pred.pdf','png',null]

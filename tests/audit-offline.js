@@ -9,6 +9,7 @@ const OUT = process.argv[3] || ('/tmp/ff-audit/offline-' + env + '.json');
 const fixtures = require('./audit-fixtures');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const R = [];
+const EXPECTED = 11;
 async function check(name, expect, fn) {
   const t0 = Date.now();
   try { const d = await fn(); R.push({ group: 'offline', name, expect, status: 'PASS', detail: String(d || '') + ' [' + (Date.now() - t0) + 'ms]' }); }
@@ -144,7 +145,9 @@ let FX = {};
   const counts = R.reduce((a, r) => (a[r.status] = (a[r.status] || 0) + 1, a), {});
   console.log('OFFLINE TOTAL', R.length, JSON.stringify(counts));
   for (const r of R.filter(x => x.status === 'FAIL')) console.log('FAIL ' + r.name + ' | ' + r.detail);
-  const failures = R.filter(x => x.status === 'FAIL').length + errs.length;
+  const mismatch = R.length !== EXPECTED;
+  if (mismatch) console.log('MISMATCH: expected ' + EXPECTED + ' offline cases, produced ' + R.length);
+  const failures = R.filter(x => x.status === 'FAIL').length + errs.length + (mismatch ? 1 : 0);
   console.log(failures ? 'FAILURES: ' + failures : 'ALL PASS');
   console.log('written', OUT);
   await b.close();

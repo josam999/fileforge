@@ -64,6 +64,28 @@ window.__makeFixtures = async function () {
   var ow = 520, oh = ow * (oi.height / oi.width);
   op.drawImage(oi, { x: 38, y: 842 - 80 - oh, width: ow, height: oh });
   out['ocr-mixed.pdf'] = await b64(new Blob([await om.save()], { type: 'application/pdf' }));
+  /* Three pages of real text for the TIFF: the OCR case has to read a multi-page TIFF,
+     so the pages must carry glyphs. Raw RGB goes back to Node, which writes the file. */
+  var TW = 360, TH = 480, tpages = [];
+  for (var tp = 0; tp < 3; tp++) {
+    var tc = document.createElement('canvas'); tc.width = TW; tc.height = TH;
+    var tx = tc.getContext('2d');
+    tx.fillStyle = '#fff'; tx.fillRect(0, 0, TW, TH);
+    tx.fillStyle = '#111'; tx.textAlign = 'center';
+    tx.font = '34px Arial, Helvetica, sans-serif';
+    tx.fillText('TIFF page ' + (tp + 1), TW / 2, 140);
+    tx.font = '26px Arial, Helvetica, sans-serif';
+    tx.fillText('FORGE TIFF LINE', TW / 2, 210);
+    tx.fillText('Number 42' + (tp + 1), TW / 2, 260);
+    var px = tx.getImageData(0, 0, TW, TH).data;
+    var rgb = new Uint8Array(TW * TH * 3), o = 0;
+    for (var q = 0; q < px.length; q += 4) { rgb[o++] = px[q]; rgb[o++] = px[q + 1]; rgb[o++] = px[q + 2]; }
+    var bin = '';
+    for (var z = 0; z < rgb.length; z += 8192) bin += String.fromCharCode.apply(null, rgb.subarray(z, z + 8192));
+    tpages.push(btoa(bin));
+  }
+  out.__tiffPages = tpages; out.__tiffW = TW; out.__tiffH = TH;
+
   return out;
 };
 
@@ -155,7 +177,8 @@ window.__auditSuite = async function (FX) {
     return out;
   }
   window.__audit = { F: F, t: t, known: known, rec: rec, bytesOf: bytesOf, pdfText: pdfText, pdfTextAll: pdfTextAll, pageSizes: pageSizes, imagePageCount: imagePageCount, lib: lib, asFile: asFile, head: head, rawText: rawStreamText };
-  if (!window.__OCRONLY) { await window.__auditMatrix(); await window.__auditTools(); }
+  await window.__auditMatrix();
+  await window.__auditTools();
   await window.__auditOcr();
   return R;
 };

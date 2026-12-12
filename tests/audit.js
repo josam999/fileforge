@@ -11,6 +11,11 @@ const BASE = env === 'live' ? 'https://josam999.github.io/fileforge/' : 'http://
 const OUT = process.argv[3] || ('/tmp/ff-audit/out-' + env + '.json');
 const S = path.join(__dirname, 'samples');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* The whole browser suite: 162 conversion and tool cases, 6 OCR cases, 28 UI cases.
+   A run that does not add up to this prints MISMATCH and fails, so a case cannot go
+   missing without the count saying so. The fast run (NOOCR=1) records its ten OCR cases
+   as SKIP and still adds up. */
+const EXPECTED = 196;
 const R = [];
 function rec(group, name, input, expect, status, detail) { R.push({ group, name, input, expect, status, detail: String(detail == null ? '' : detail).slice(0, 700) }); }
 async function check(group, name, input, expect, fn) {
@@ -45,10 +50,18 @@ async function check(group, name, input, expect, fn) {
   const { fx: FX, dir: FIXDIR } = await fixtures.build(p);
   console.log('fixtures built in', FIXDIR, Object.keys(FX).length, 'files');
   await p.evaluate(fx => { window.__FX = fx; }, FX);
-  await p.evaluate(o => { window.__NOOCR = o.no; window.__OCRONLY = o.only; }, { no: process.env.NOOCR === '1', only: process.env.OCRONLY === '1' });
-  const api = await p.evaluate('window.__auditSuite(window.__FX)');
-  for (const r of api) R.push(r);
-  console.log('api suite:', api.length, 'cases');
+  await p.evaluate(no => { window.__NOOCR = no; }, process.env.NOOCR === '1');
+  // A throw inside the page must not truncate the run silently: it becomes a failure and
+  // the count check below says the suite came up short.
+  let api = [];
+  try {
+    api = await p.evaluate('window.__auditSuite(window.__FX)');
+    for (const r of api) R.push(r);
+    console.log('api suite:', api.length, 'cases');
+  } catch (e) {
+    console.log('SUITE ABORTED:', String((e && e.message) || e).split('\n')[0]);
+    rec('suite', 'The in-page suite ran to the end', 'window.__auditSuite', 'every case recorded', 'FAIL', 'aborted: ' + String((e && e.message) || e).split('\n')[0]);
+  }
 
   const pickLocal = async (files) => {
     await p.evaluate(async (files, FX) => {
@@ -293,10 +306,15 @@ async function check(group, name, input, expect, fn) {
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify({ env, base: BASE, build, when: new Date().toISOString(), errors: errs, results: R }, null, 1));
   const counts = R.reduce((a, r) => (a[r.status] = (a[r.status] || 0) + 1, a), {});
+  const ran = R.filter(r => r.status !== 'SKIP').length;
+  const skipped = R.filter(r => r.status === 'SKIP').length;
+  const mismatch = (ran + skipped) !== EXPECTED;
   console.log('TOTAL', R.length, JSON.stringify(counts));
+  console.log('CASES:', ran, 'run +', skipped, 'skipped =', ran + skipped, '(expected ' + EXPECTED + ')');
+  if (mismatch) console.log('MISMATCH: the suite expected ' + EXPECTED + ' cases and produced ' + (ran + skipped));
   for (const r of R.filter(x => x.status === 'FAIL')) console.log('FAIL [' + r.group + '] ' + r.name + ' | ' + r.detail);
   if (errs.length) console.log('PAGE ERRORS:', errs.slice(0, 10).join(' | '));
-  const failures = R.filter(x => x.status === 'FAIL').length + errs.length;
+  const failures = R.filter(x => x.status === 'FAIL').length + errs.length + (mismatch ? 1 : 0);
   console.log(failures ? 'FAILURES: ' + failures : 'ALL PASS');
   console.log('written', OUT);
   await b.close();

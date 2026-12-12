@@ -9,8 +9,7 @@
     "test:tools": "python3 -m http.server 8123 >/dev/null 2>&1 & SRV=$!; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8123/index.html', timeout=1)\" 2>/dev/null && break; sleep 0.4; done; node tests/tools.js; RC=$?; kill $SRV 2>/dev/null; exit $RC",
     "test:ui": "python3 -m http.server 8123 >/dev/null 2>&1 & SRV=$!; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8123/index.html', timeout=1)\" 2>/dev/null && break; sleep 0.4; done; node tests/ui.js; RC=$?; kill $SRV 2>/dev/null; exit $RC",
     "test:audit": "python3 -m http.server 8123 >/dev/null 2>&1 & SRV=$!; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8123/index.html', timeout=1)\" 2>/dev/null && break; sleep 0.4; done; NOOCR=1 node tests/audit.js local; RC=$?; kill $SRV 2>/dev/null; exit $RC",
-    "test:audit:live": "NOOCR=1 node tests/audit.js live",
-    "test:offline": "python3 -m http.server 8123 >/dev/null 2>&1 & SRV=$!; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8123/index.html', timeout=1)\" 2>/dev/null && break; sleep 0.4; done; node tests/audit-offline.js local; RC=$?; kill $SRV 2>/dev/null; exit $RC",
-    "test:audit:ocr": "python3 -m http.server 8123 >/dev/null 2>&1 & SRV=$!; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8123/index.html', timeout=1)\" 2>/dev/null && break; sleep 0.4; done; OCRONLY=1 node tests/audit.js local; RC=$?; kill $SRV 2>/dev/null; exit $RC"
+    "test:audit:live": "node tests/audit.js live",
+    "test:offline": "python3 -m http.server 8123 >/dev/null 2>&1 & SRV=$!; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:8123/index.html', timeout=1)\" 2>/dev/null && break; sleep 0.4; done; node tests/audit-offline.js local; RC=$?; kill $SRV 2>/dev/null; exit $RC"
   }
 }

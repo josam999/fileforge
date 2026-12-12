@@ -1,8 +1,19 @@
 /* OCR: what the reader actually gets back, on a clean Arabic page and on a mixed line. */
 window.__auditOcr = async function () {
-  if (window.__NOOCR) return;
   var A = window.__audit, F = A.F, t = A.t, rec = A.rec, known = A.known, bytesOf = A.bytesOf;
   function fail(m) { throw new Error(m); }
+  var NAMES = [
+    'Arabic page -> TXT reads Arabic',
+    'Arabic page -> Word produces a real .docx',
+    'One clean Arabic line with a Latin number',
+    'Arabic-Indic numerals are not read (documented in the help page)',
+    'A photo with no text is flagged, not passed off as text',
+    'OCR is offered on a scanned PDF, not only images'
+  ];
+  if (window.__NOOCR) {
+    NAMES.forEach(function (n) { rec('ocr', n, '', 'skipped in the fast run (NOOCR=1)', 'SKIP', 'not run: the fast script leaves OCR to the full run'); });
+    return;
+  }
   await t('ocr', 'Arabic page -> TXT reads Arabic', 'ar-chrome.pdf', 'Arabic letters in the text', async function () {
     var r = await FF.convert(F('ar-chrome.pdf'), 'ocr-txt', { ocrDim: 1600 });
     var s = await r.blob.text();
