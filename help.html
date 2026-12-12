@@ -81,7 +81,8 @@
   <h3>الفهرس (الإشارات المرجعية)</h3>
   <ul>
     <li>يعرض الموقع إشارات الملف الحالية بعناوينها وأرقام صفحاتها، ويمكنك تعديل العنوان أو الصفحة أو حذف إشارة أو إضافة إشارة جديدة، ثم حفظ النسخة.</li>
-    <li>«قسّم حسب الفهرس» ينشئ ملفًا لكل فصل، من بداية كل إشارة إلى ما قبل الإشارة التالية.</li>
+    <li>«قسّم حسب الفهرس» ينشئ ملفًا لكل فصل، من بداية كل إشارة إلى ما قبل الإشارة التالية. الإشارات التي تبدأ في الصفحة نفسها تبقى معًا في ملف واحد باسم أولها، فملف فيه عدة إشارات في الصفحة الواحدة لا ينتج نسخًا مكررة.</li>
+    <li>فعّل «أعلى مستوى فقط (فصول)» ليقسم حسب الإشارات الخارجية بدل كل إشارة متداخلة؛ الملف الذي فيه أقسام وأقسام فرعية يعطيك الأقسام.</li>
     <li class="lim">الحفظ يعيد بناء الفهرس كاملًا؛ الترتيب يبقى كما يظهر في القائمة، لكن الفهرس القديم قد يعود بمستوى واحد أو ترتيب مختلف قليلًا.</li>
     <li class="lim">إن لم يكن في الملف فهرس فستجد القائمة فارغة، وتضيف إشاراتك بنفسك.</li>
   </ul>
@@ -89,7 +90,7 @@
   <ul>
     <li>تجمع كل صفحات الملف في صورة واحدة (JPG أو PNG) بعرض تختاره، صفحة تحت صفحة.</li>
     <li class="lim">الصورة تُرسم بدقة الشاشة، فالنص داخلها لا يُحدَّد ولا يُبحث، وحجمها يكبر بسرعة مع عدد الصفحات.</li>
-    <li class="lim">هناك حد أعلى للمقاس حتى لا يستهلك الهاتف ذاكرته؛ الملفات الطويلة تُرفض برسالة تشرح الحد.</li>
+    <li class="lim">هناك حد أعلى للمقاس حتى لا يستهلك الهاتف ذاكرته؛ الملفات الطويلة تُرفض برسالة تذكر عرضًا مناسبًا، أو قسّم الملف أولًا.</li>
   </ul>
   <h3>استخراج الصور من PDF</h3>
   <ul>
@@ -221,7 +222,8 @@
     <h3>Bookmarks</h3>
     <ul>
       <li>The page lists the file's current bookmarks with their titles and page numbers. Change a title or page, delete one, add a new one, then save the copy.</li>
-      <li>"Split by bookmarks" makes one file per chapter, from each bookmark to the page before the next one.</li>
+      <li>"Split by bookmarks" makes one file per chapter, from each bookmark to the page before the next one. Bookmarks that start on the same page stay together in one file, named after the first of them, so a paper with several bookmarks per page does not give you duplicate files.</li>
+      <li>Tick "Top level only (chapters)" to split by the outermost bookmarks instead of every nested one; a paper with sections and subsections gives you the sections.</li>
       <li class="lim">Saving rebuilds the whole outline. The order follows the list, but an existing outline can come back flattened or slightly rearranged.</li>
       <li class="lim">A file with no bookmarks shows an empty list, and you add your own.</li>
     </ul>
@@ -229,7 +231,7 @@
     <ul>
       <li>Joins every page into a single image (JPG or PNG) at the width you choose, one page under the next.</li>
       <li class="lim">It is drawn at screen resolution, so the text inside cannot be selected or searched, and the file grows quickly with the page count.</li>
-      <li class="lim">There is a size ceiling so a phone does not run out of memory; a file too long for one image is refused with a message that says so.</li>
+      <li class="lim">There is a size ceiling so a phone does not run out of memory; a file too long for one image is refused with a message that names a width that would fit, or you can split the file first.</li>
     </ul>
     <h3>Extract images from a PDF</h3>
     <ul>

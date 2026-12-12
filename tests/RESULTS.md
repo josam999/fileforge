@@ -519,3 +519,31 @@ Same harness, same sample files, run before any change and after every batch. Al
 - `bookmarks.pdf`: a nested outline (Chapter 1 > Section 1.1, Chapter 2) is read with correct page numbers and written back with sibling links.
 - `flate-img.pdf` and `flate-pred.pdf`: Flate images decode pixel-exactly, including the PNG predictor path (checked against the expected gradient values, not just "a PNG came out").
 - `hostile.html`, `hostile.md`, `hostile-bm.pdf`: a script, an `onerror`, a `javascript:` link and a `../../evil` bookmark title. Nothing ran; the zip entries came out as `hostile-bm-evil-1.pdf`.
+
+## Real-document pass (ff-2026-12-12-6)
+
+The live site driven in a real Chrome, one fresh page per case, real file input and a real mouse drag for redaction. Every output was fetched as the downloaded bytes, opened with pdfinfo, pdftotext and mutool, and its pages rendered and looked at. No test files were generated for this pass: the inputs are real documents or real documents made unreadable/rotated/long.
+
+| Document | Tool | Result |
+|---|---|---|
+| Arabic Wikipedia article, 36 pages, mixed ar/en | PDF to TXT | 71,890 chars, Arabic in reading order and joined; the mixed line keeps `30.02°N 31.13°E` |
+| same | PDF to Word | 1,098 paragraphs |
+| same | Crop, page size, 2-up, one long image, redact | all pass; long image refused at 900 px with a width that fits, 300 px gives a 36-page JPEG |
+| arXiv paper, 15 pages, 22 bookmarks, nested | Bookmarks read / save / split | outline read and written back with the same titles and pages; split gives 9 files, 5 with "top level only" |
+| arXiv vs rotated article | Compare | report opens with side-by-side pages and per-page percentages, 15/15 differ |
+| archive.org Arabic book, 95 pages, 369x533 | Compress, extract images | page size kept; each page's own image comes out |
+| first 8 pages of that book, 150 dpi, no text layer | PDF to TXT, OCR | TXT refuses and offers OCR; OCR on the decorative cover is poor, which is the scan and not the tool |
+| same scan, owner password, empty user password | Page numbers, crop | 8 pages numbered and cropped, saved unencrypted |
+| the article encrypted with a real user password | PDF to TXT, crop | refused with the remove-password message, no hang |
+| the article six times, 216 pages | Compress | eight-pass cap held, tab stayed alive |
+| IRS f1040 and w9 (XFA, 207 and 6 AcroForm fields) | Fill forms | fields read and listed |
+| article pages with `/Rotate` 90 and 270 | Page size, 2-up | rotation preserved against the source, upright in the output |
+| the article truncated to 70% | PDF to TXT, crop | clean "not a valid PDF", immediately |
+
+Defects this pass found and fixed:
+
+1. Split by bookmarks made one file per bookmark, so bookmarks starting on the same page gave byte-identical copies (22 bookmarks on a 15-page paper gave 22 files, 9 duplicates). Bookmarks that start on the same page now share one file, and a new "top level only (chapters)" option splits by the outermost bookmarks.
+2. The long-image refusal printed `(36 / 393)`, where 393 was a pixel width shown as if it were a page count. The message now names the width that would fit, or says to split the file.
+3. The "no fillable fields" message now says that fields existing only in an XFA layer are not the AcroForm kind the site reads.
+
+Harness after the fixes: conversion matrix 69/69, PDF tools 16/16, UI flows 13/13, batch 2 7/7, batch 3 6/6, N-up 4/4, hostile documents 4/4.
