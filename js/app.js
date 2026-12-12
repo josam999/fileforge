@@ -136,7 +136,7 @@
           if (nt.length > 1) { var n2 = el('div', 'note', nt.slice(1).join(' / ')); n2.setAttribute('dir', 'ltr'); n2.setAttribute('lang', 'en'); r.appendChild(n2); }
         }
         if (it.result.note) {
-          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : it.result.note === 'ocr-numbers' ? 'n_ocr_numbers' : null;
+          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : it.result.note === 'ocr-numbers' ? 'n_ocr_numbers' : it.result.note === 'ocr-skew' ? 'n_ocr_skew' : null;
           if (key) r.appendChild(el('span', 'note', T(key)));
         }
         var sameFmt = FF.norm(FF.ext(it.file.name)) === it.to && /^(png|jpg|webp|bmp|svg)$/.test(it.to);
@@ -180,7 +180,7 @@
       quality: +$('#quality').value,
       maxDim: +$('#maxdim').value,
       pdfScale: +$('#pdfscale').value,
-      ocrDim: 1800,
+      ocrDim: 2200,
       onJob: function (j) { it.job = j; if (it.state === 'working') renderAll(); },
       onPage: function (n, txt, total, perPage) {
         if (n > 1) { it.perSum = (it.perSum || 0) + perPage; it.perCount = (it.perCount || 0) + 1; }
