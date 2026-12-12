@@ -682,3 +682,28 @@ Also this pass:
 - English: every panel, the hero, the header and the footer contain no Arabic except the language switch and the deliberate Arabic-Indic sample in the digits label.
 - Contrast: body 5.57, muted 5.96, limit lines 17.81, primary button 7.9, tab 17.81, footer 5.57, all above the 4.5 AA line for their sizes.
 - Arabic: three strings in the compress tool were in Egyptian dialect while the rest of the interface is standard Arabic; they are rewritten. The unlock text said a file whose password you do not know cannot be opened, which is untrue for owner-password files.
+
+### The returning-visitor update and offline (ff-2026-12-12-12)
+
+Update path, run with both builds side by side on one port and a persistent browser profile:
+
+1. Served ff-2026-12-12-10, loaded the page: worker active, cache fileforge-ff-10, update button hidden.
+2. Swapped the served files to ff-11 and reloaded the page the way a person would: the new worker installed and activated, the old cache was deleted, and the "update ready" button appeared. No automatic reload happened (0 navigations in the 6 seconds after).
+3. Pressed the button: exactly one navigation, the page came up on ff-11, the button hid itself, and no further navigation happened in the next 6 seconds.
+
+Because HTML and JS are network-first, the page after the reload was already running ff-11; the button matters for a tab left open across a deploy, which is the case it exists for.
+
+Offline, with the server stopped (a probe fetch fails, so the network really is gone):
+
+| With the shell cached | Result |
+|---|---|
+| page load | works: all 21 panels, served from the worker cache |
+| merge | works |
+| PDF to TXT | works |
+| extract images | works |
+| text page numbers, after using them once online | works |
+| text page numbers, first time offline (font and fontkit not cached) | refuses in 0.75 s with a clear message |
+| OCR, after using it once online | works, 10.6 s for a two-page scan |
+| OCR, first time offline (engine not cached) | refuses in 27 ms with a clear message |
+
+Two defects fixed: the OCR engine failing offline surfaced the browser's raw "Failed to fetch", and the font message told the reader to reload, which cannot help without a connection. Both now say that the piece downloads once and needs one connection.

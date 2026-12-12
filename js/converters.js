@@ -1908,8 +1908,12 @@
               function (e) { if (settled) return; settled = true; clearTimeout(t); rej(e); });
     });
   }
-  function loadTesseract() { return loadScript('vendor/tesseract/tesseract.min.js'); }
-
+  var MSG_OCR_OFFLINE = 'محرك OCR يُحمّل من الموقع مرة واحدة فقط، ويبدو أنك بلا اتصال الآن. اتصل بالإنترنت مرة واحدة ليعمل بعدها دون اتصال. / The OCR engine downloads from the site once, and you look offline right now. Connect once and it will work offline after that.';
+  function loadTesseract() {
+    return loadScript('vendor/tesseract/tesseract.min.js').catch(function () {
+      throw codedError(MSG_OCR_OFFLINE, 'OCR_OFFLINE');
+    });
+  }
   function ocrWorker(langs, logger) {
     return loadTesseract().then(function () {
       return global.Tesseract.createWorker(langs, 1, {
@@ -1921,6 +1925,9 @@
         logger: logger,
         errorHandler: function (e) { if (global.FF_DEBUG) console.log('ocr error', e); }
       });
+    }).catch(function (e) {
+      if (e && e.code) throw e;
+      throw codedError(MSG_OCR_OFFLINE, 'OCR_OFFLINE');
     });
   }
 
@@ -2846,7 +2853,7 @@
      font: its own fonts are Latin-1 and have no Arabic. Tajawal is already the
      font of the interface, so the same shapes go into the PDF, and fontkit is
      what pdf-lib uses to turn a string into glyphs. */
-  var MSG_FONT_FAIL = '\u062a\u0639\u0630\u0631 \u062a\u062c\u0647\u064a\u0632 \u062e\u0637 \u0627\u0644\u0646\u0635\u060c \u0641\u0644\u0645 \u064a\u064f\u0643\u062a\u0628 \u0627\u0644\u0631\u0642\u0645 \u0643\u0646\u0635. \u0623\u0639\u062f \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0635\u0641\u062d\u0629 \u0648\u062d\u0627\u0648\u0644 \u0645\u0631\u0629 \u0623\u062e\u0631\u0649. / Could not prepare the text font, so nothing was written as text. Reload the page and try again.';
+  var MSG_FONT_FAIL = 'تعذر تجهيز خط النص، فلم يُكتب الرقم كنص. الخط يُحمّل من الموقع مرة واحدة؛ إن كنت بلا اتصال فاتصل مرة واحدة ثم أعد المحاولة، وإلا أعد تحميل الصفحة. / Could not prepare the text font, so nothing was written as text. The font downloads once from the site: if you are offline, connect once and try again; otherwise reload the page.';
   var MSG_NEED_WM_TEXT = '\u0627\u0643\u062a\u0628 \u0646\u0635 \u0627\u0644\u0639\u0644\u0627\u0645\u0629 \u0627\u0644\u0645\u0627\u0626\u064a\u0629 \u0623\u0648\u0644\u064b\u0627. / Type the watermark text first.';
   var fontBytesCache = {};
   function fontBytes(weight) {
