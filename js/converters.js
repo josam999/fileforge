@@ -1971,17 +1971,40 @@
     });
   }
 
+  /* A phone photo is not a scan. The light across it is uneven, the page is tilted,
+     the ink is grey instead of black, and the digits are small: a 12 megapixel photo
+     of an A4 page has digits about twelve pixels tall, and the old code shrank every
+     photo to 1800 px on the long edge before the engine saw it, which left them five
+     or six pixels tall and unreadable. Every page now goes through the same steps
+     first: keep the pixels the digits need, take the lighting out, binarise when the
+     paper is uneven, and straighten the page. */
+  var OCR_MAX_PIXELS = 6e6;      // the canvas handed to the engine never exceeds this
+  var OCR_TARGET_LONG = 2200;    // its long edge is grown to this when the source is smaller
+  var OCR_SKEW_RANGE = 10;       // degrees of tilt searched each way
+  var OCR_SKEW_MIN = 0.8;        // below this the page is left as it is
+  var OCR_NUM_MAX = 120;         // numeric tokens re-read per page
+  var OCR_NUM_FLOOR = 85;        // a number already read this confidently is left alone
+  var OCR_NUM_WHITELIST = '0123456789\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9.,:/\u066B\u066C-+%()';
+
+  function ocrScale(w, h, maxDim) {
+    var long = Math.max(w, h) || 1;
+    var target = Math.max(1200, Math.min(2600, maxDim || OCR_TARGET_LONG));
+    var s = long < target ? Math.min(2, target / long) : 1;
+    if (w * s * h * s > OCR_MAX_PIXELS) s = Math.sqrt(OCR_MAX_PIXELS / (w * h));
+    return s;
+  }
+
   function ocrCanvasFromImage(file, maxDim) {
     return new Promise(function (res, rej) {
       var url = URL.createObjectURL(file);
       var img = new Image();
       img.onload = function () {
-        var longest = Math.max(img.naturalWidth, img.naturalHeight) || 1;
-        var scale = Math.min(2, Math.max(1, maxDim / longest));
+        var scale = ocrScale(img.naturalWidth, img.naturalHeight, maxDim);
         var c = document.createElement('canvas');
         c.width = Math.round(img.naturalWidth * scale); c.height = Math.round(img.naturalHeight * scale);
         var ctx = c.getContext('2d');
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, c.width, c.height);
         URL.revokeObjectURL(url);
         res(c);
@@ -1991,14 +2014,295 @@
     });
   }
 
+  function ocrGrey(canvas) {
+    var w = canvas.width, h = canvas.height;
+    var src = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+    var g = new Uint8ClampedArray(w * h);
+    for (var i = 0, p = 0; i < g.length; i++, p += 4) {
+      g[i] = (src[p] * 77 + src[p + 1] * 150 + src[p + 2] * 29) >> 8;
+    }
+    return g;
+  }
+
+  /* The paper is the background: a box blur wider than the letters gives the local
+     paper brightness, and dividing by it turns a shadow into white paper without
+     touching the ink. Two passes with a running sum keep it linear and small. */
+  function ocrFlatten(grey, w, h) {
+    var r = Math.max(6, Math.round(Math.min(w, h) / 24));
+    var tmp = new Uint8ClampedArray(w * h), bg = new Uint8ClampedArray(w * h);
+    var x, y, base, acc, span = 2 * r + 1;
+    for (y = 0; y < h; y++) {
+      base = y * w; acc = 0;
+      for (x = -r; x <= r; x++) acc += grey[base + (x < 0 ? 0 : (x > w - 1 ? w - 1 : x))];
+      for (x = 0; x < w; x++) {
+        tmp[base + x] = acc / span;
+        acc += grey[base + (x + r + 1 > w - 1 ? w - 1 : x + r + 1)] - grey[base + (x - r < 0 ? 0 : x - r)];
+      }
+    }
+    for (x = 0; x < w; x++) {
+      acc = 0;
+      for (y = -r; y <= r; y++) acc += tmp[(y < 0 ? 0 : (y > h - 1 ? h - 1 : y)) * w + x];
+      for (y = 0; y < h; y++) {
+        bg[y * w + x] = acc / span;
+        acc += tmp[(y + r + 1 > h - 1 ? h - 1 : y + r + 1) * w + x] - tmp[(y - r < 0 ? 0 : y - r) * w + x];
+      }
+    }
+    var out = new Uint8ClampedArray(w * h);
+    var sum = 0, sumSq = 0, n = 0;
+    for (var i = 0; i < out.length; i++) {
+      var b = bg[i] || 1;
+      var v = grey[i] * 255 / b;
+      out[i] = v > 255 ? 255 : v;
+      if ((i & 7) === 0) { sum += b; sumSq += b * b; n++; }
+    }
+    var mean = sum / (n || 1);
+    var sd = Math.sqrt(Math.max(0, sumSq / (n || 1) - mean * mean));
+    /* Dividing by the paper leaves faint grey ink at 200 and the paper at 255, which is
+       less contrast than the photo started with: the engine then drops the light
+       numbers of an old invoice. The darkest few percent of the page is taken as the
+       ink and stretched to black, so pale print comes back as print. */
+    var hist = new Float64Array(256), i2;
+    for (i2 = 0; i2 < out.length; i2++) hist[out[i2]]++;
+    var want = out.length * 0.02, run = 0, lo = 0;
+    for (i2 = 0; i2 < 256; i2++) { run += hist[i2]; if (run >= want) { lo = i2; break; } }
+    if (lo > 0 && lo < 220) {
+      var scale = 255 / (255 - lo);
+      for (i2 = 0; i2 < out.length; i2++) {
+        var sv = (out[i2] - lo) * scale;
+        out[i2] = sv < 0 ? 0 : (sv > 255 ? 255 : sv);
+      }
+    }
+    return { flat: out, bgSd: sd, bgMean: mean, black: lo };
+  }
+
+  function ocrOtsu(g) {
+    var hist = new Float64Array(256), total = g.length, t;
+    for (var i = 0; i < total; i++) hist[g[i]]++;
+    var sumAll = 0;
+    for (t = 0; t < 256; t++) sumAll += t * hist[t];
+    var wB = 0, sumB = 0, best = -1, thr = 128;
+    for (t = 0; t < 256; t++) {
+      wB += hist[t]; if (!wB) continue;
+      var wF = total - wB; if (!wF) break;
+      sumB += t * hist[t];
+      var mB = sumB / wB, mF = (sumAll - sumB) / wF;
+      var between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > best) { best = between; thr = t; }
+    }
+    return thr;
+  }
+
+  /* Text sits on straight lines, so the rows of a page fill and empty most sharply at
+     the angle the page was photographed at. The score is the sum of squared changes
+     between neighbouring rows: a straight page gives tall solid rows and empty gaps
+     between them, a tilted one smears every line across many rows. */
+  function ocrSkewScore(xs, ys, rad, offset, rows) {
+    var cos = Math.cos(rad), sin = Math.sin(rad), i, r, i0, f, last = rows.length - 2;
+    for (i = 0; i < rows.length; i++) rows[i] = 0;
+    /* Each ink pixel is split between the two rows it falls between. Rounding to the
+       nearest row instead makes the profile at exactly zero degrees artificially sharp,
+       because whole pixels land on whole rows only there, and zero then wins every
+       search no matter how the page is tilted. */
+    for (i = 0; i < xs.length; i++) {
+      r = ys[i] * cos - xs[i] * sin + offset;
+      if (r < 0) { rows[0]++; continue; }
+      if (r >= last) { rows[last + 1]++; continue; }
+      i0 = r | 0; f = r - i0;
+      rows[i0] += 1 - f; rows[i0 + 1] += f;
+    }
+    var s = 0;
+    for (i = 1; i < rows.length; i++) { var d = rows[i] - rows[i - 1]; s += d * d; }
+    return s;
+  }
+
+  function ocrSkew(bin, w, h) {
+    /* The edge of the picture is a perfectly straight line and would win every time,
+       so the outer few percent of the page is not measured. */
+    var mx = Math.max(4, Math.round(w * 0.04)), my = Math.max(4, Math.round(h * 0.04));
+    var xs = [], ys = [], i, x, y;
+    for (y = my; y < h - my; y++) {
+      for (x = mx; x < w - mx; x++) if (bin[y * w + x]) { xs.push(x); ys.push(y); }
+    }
+    if (xs.length < 300) return 0;
+    /* Every ink pixel is used, and when there are more than the search needs they are
+       thinned by position in the list, not on a grid: sampling a fixed grid leaves the
+       rows of a straight page perfectly in phase with the sample, which scores better
+       than the true angle and made every page come back as zero degrees. */
+    if (xs.length > 120000) {
+      var stride = Math.ceil(xs.length / 120000), kx = [], ky = [];
+      for (i = 0; i < xs.length; i += stride) { kx.push(xs[i]); ky.push(ys[i]); }
+      xs = kx; ys = ky;
+    }
+    /* The projection of a tilted page reaches w*sin(angle) past the top and bottom
+       row, so the profile has to be that much taller than the page. */
+    var offset = Math.ceil(w * Math.sin(OCR_SKEW_RANGE * Math.PI / 180)) + 2;
+    var rows = new Float64Array(h + 2 * offset + 2);
+    var best = 0, bestScore = -1, a, sc;
+    for (a = -OCR_SKEW_RANGE; a <= OCR_SKEW_RANGE; a += 1) {
+      sc = ocrSkewScore(xs, ys, a * Math.PI / 180, offset, rows);
+      if (sc > bestScore) { bestScore = sc; best = a; }
+    }
+    for (a = best - 1.2; a <= best + 1.2; a += 0.1) {
+      sc = ocrSkewScore(xs, ys, a * Math.PI / 180, offset, rows);
+      if (sc > bestScore) { bestScore = sc; best = a; }
+    }
+    if (Math.abs(best) > OCR_SKEW_RANGE - 0.5) return 0;
+    return Math.round(best * 10) / 10;
+  }
+
+  function ocrRotate(canvas, deg) {
+    if (!deg) return canvas;
+    var w = canvas.width, h = canvas.height;
+    var c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(deg * Math.PI / 180);
+    ctx.translate(-w / 2, -h / 2);
+    ctx.drawImage(canvas, 0, 0);
+    return c;
+  }
+
+  function ocrPrep(canvas) {
+    var w = canvas.width, h = canvas.height;
+    if (!w || !h) return { canvas: canvas, skew: 0, binarised: false };
+    var grey = ocrGrey(canvas);
+    var flat = ocrFlatten(grey, w, h);
+    var thr = ocrOtsu(flat.flat);
+    var bin = new Uint8Array(w * h), ink = 0, i;
+    for (i = 0; i < bin.length; i++) if (flat.flat[i] < thr) { bin[i] = 1; ink++; }
+    var ratio = ink / bin.length;
+    var angle = ocrSkew(bin, w, h);
+    /* The binary is only used to measure the tilt: the engine does its own thresholding
+       and keeps more of the grey edge of a digit than a hard cut does, which is what
+       decides a ٥ from a ٠ on a pale invoice. */
+    var out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    var ctx = out.getContext('2d');
+    var img = ctx.createImageData(w, h);
+    var p;
+    for (i = 0, p = 0; i < bin.length; i++, p += 4) {
+      var v = flat.flat[i];
+      img.data[p] = img.data[p + 1] = img.data[p + 2] = v;
+      img.data[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    var straight = Math.abs(angle) >= OCR_SKEW_MIN ? ocrRotate(out, -angle) : out;
+    if (straight !== out) { out.width = 0; out.height = 0; }
+    return { canvas: straight, skew: angle, ink: ratio, bgSd: flat.bgSd };
+  }
+
+  var OCR_NUM_RE = /[0-9\u0660-\u0669\u06F0-\u06F9]/;
+  function ocrNumTokens(data) {
+    var out = [], seen = {};
+    function add(w) {
+      if (!w || !w.text || !w.bbox) return;
+      var t = String(w.text).trim();
+      if (!t || !OCR_NUM_RE.test(t)) return;
+      var k = w.bbox.x0 + ',' + w.bbox.y0 + ',' + w.bbox.x1 + ',' + w.bbox.y1;
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(w);
+    }
+    function walk(node) {
+      if (!node) return;
+      if (node.words) { node.words.forEach(add); return; }
+      ['blocks', 'paragraphs', 'lines', 'symbols'].forEach(function (k) { (node[k] || []).forEach(walk); });
+    }
+    walk(data);
+    if (data && data.words) data.words.forEach(add);
+    return out;
+  }
+
+  function ocrDigitCrop(canvas, bbox) {
+    var pad = Math.max(2, Math.round((bbox.y1 - bbox.y0) * 0.25));
+    var x0 = Math.max(0, bbox.x0 - pad), y0 = Math.max(0, bbox.y0 - pad);
+    var x1 = Math.min(canvas.width, bbox.x1 + pad), y1 = Math.min(canvas.height, bbox.y1 + pad);
+    var cw = x1 - x0, ch = y1 - y0;
+    if (cw < 2 || ch < 2) return null;
+    var s = Math.min(4, Math.max(2, 64 / ch));
+    var c = document.createElement('canvas');
+    c.width = Math.round(cw * s) + 24; c.height = Math.round(ch * s) + 24;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, x0, y0, cw, ch, 12, 12, Math.round(cw * s), Math.round(ch * s));
+    return c;
+  }
+
+
+  /* An Arabic-Indic number is where this engine fails most quietly: ٤٤٧١ came back
+     as "EEV)" on a page that was 85% confident, and a Latin "0" for ٥ looks like a
+     reading rather than a mistake. The second look at every number crops the word,
+     grows it and reads it again with the alphabet taken away, so the engine can only
+     answer with digits; the answer replaces the first reading only when it is clean
+     and no worse than what it replaces. */
+  function ocrRepairNumbers(w, canvas, data, st) {
+    var toks = ocrNumTokens(data);
+    st.tokens += toks.length;
+    if (!toks.length || !w.setParameters) return Promise.resolve([]);
+    var todo = toks.filter(function (t) {
+      var txt = String(t.text).trim();
+      if (hasArabicLetters(txt)) return false;             // a word with digits in it stays as read
+      if (/[^\d\u0660-\u0669\u06F0-\u06F9.,:/\u066B\u066C%()+-]/.test(txt)) return true;  // letters where digits belong
+      return (t.confidence || 0) < OCR_NUM_FLOOR;
+    });
+    if (!todo.length) return Promise.resolve([]);
+    todo.sort(function (a, b) { return (a.confidence || 0) - (b.confidence || 0); });
+    todo = todo.slice(0, OCR_NUM_MAX);
+    var fixes = [];
+    var chain = Promise.resolve();
+    todo.forEach(function (tok) {
+      chain = chain.then(function () {
+        if (st.cancel && st.cancel()) return;
+        var crop = ocrDigitCrop(canvas, tok.bbox);
+        if (!crop) return;
+        return w.recognize(crop, {}, { text: true })
+          .then(function (r) {
+            crop.width = 0; crop.height = 0;
+            var txt = String((r && r.data && r.data.text) || '').replace(/\s+/g, '');
+            var conf = (r && r.data && typeof r.data.confidence === 'number') ? r.data.confidence : 0;
+            var from = String(tok.text).trim();
+            if (!txt || /[^\d\u0660-\u0669\u06F0-\u06F9.,:/\u066B\u066C%()+-]/.test(txt)) { st.doubt++; return; }
+            if (!OCR_NUM_RE.test(txt)) { st.doubt++; return; }
+            if (conf + 15 < (tok.confidence || 0)) { st.doubt++; return; }
+            /* A longer reading of a number that already looked like a number is the
+               engine adding a digit it cannot see, so it is not taken; only a number
+               that came out with letters in it, or an equally long read of the same
+               shape, replaces what the page said. */
+            var mangled = /[^\d\u0660-\u0669\u06F0-\u06F9.,:/\u066B\u066C%()+-]/.test(from);
+            if (txt.length > from.length && !mangled) { st.doubt++; return; }
+            if (txt !== from) { fixes.push({ from: from, to: txt }); st.fixed++; }
+          })
+          .then(null, function () { st.doubt++; });
+      });
+    });
+    return chain.then(function () { return fixes; });
+  }
+
+  function ocrApplyFixes(text, fixes) {
+    if (!fixes || !fixes.length) return text;
+    var out = text, at = 0;
+    fixes.forEach(function (f) {
+      var i = out.indexOf(f.from, at);
+      if (i < 0) i = out.indexOf(f.from);
+      if (i < 0) return;
+      out = out.slice(0, i) + f.to + out.slice(i + f.from.length);
+      at = i + f.to.length;
+    });
+    return out;
+  }
+
   // Runs OCR page by page, keeping only text in memory. Returns {promise, cancel}.
   function ocrJob(file, o) {
     o = o || {};
     var langs = o.ocrLang || 'ara+eng';
-    var maxDim = o.ocrDim || 1800;
+    var maxDim = o.ocrDim || OCR_TARGET_LONG;
     var isPdf = /\.pdf$/i.test(file.name);
     var cancelled = false, worker = null, total = 0, done = 0, started = Date.now(), lastPage = Date.now();
-    var collected = [], confSum = 0, confCount = 0, weakPages = 0;
+    var collected = [], confSum = 0, confCount = 0, weakPages = 0, skewPages = 0, numPages = 0, pageStats = [];
     var settle = {};
     var p = new Promise(function (res, rej) { settle.res = res; settle.rej = rej; });
 
@@ -2014,6 +2318,27 @@
     }
     function check() { if (cancelled) throw new Error(MSG_CANCEL); }
 
+    /* One page through the whole chain: prepare, read, give the numbers a second look,
+       and note what was doubtful. */
+    function readPage(w, raw, tag) {
+      var prep = ocrPrep(raw);
+      if (raw !== prep.canvas) { raw.width = 0; raw.height = 0; }
+      var st = { tokens: 0, fixed: 0, doubt: 0, cancel: function () { return cancelled; } };
+      return withTimeout(w.recognize(prep.canvas, {}, { blocks: true }), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
+        var data = (r && r.data) || {};
+        return ocrRepairNumbers(w, prep.canvas, data, st).then(function (fixes) {
+          var text = ocrApplyFixes(data.text || '', fixes);
+          prep.canvas.width = 0; prep.canvas.height = 0;
+          if (typeof data.confidence === 'number') { confSum += data.confidence; confCount++; }
+          if (weakNumbers(data) || st.doubt > 0) weakPages++;
+          if (Math.abs(prep.skew) >= OCR_SKEW_MIN) skewPages++;
+          if (st.tokens > 0) numPages++;
+          pageStats.push({ skew: prep.skew, tokens: st.tokens, fixed: st.fixed, doubt: st.doubt, conf: data.confidence });
+          return { text: text, skew: prep.skew, st: st, conf: data.confidence };
+        });
+      });
+    }
+
     var run = Promise.resolve().then(function () {
       check();
       return withTimeout(ocrWorker(langs, logger), 90000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT);
@@ -2022,12 +2347,10 @@
       check();
       if (!isPdf) {
         total = 1;
-        return ocrCanvasFromImage(file, maxDim).then(function (c) {
-          return withTimeout(w.recognize(c, {}, { blocks: true }), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
-            c.width = 0; c.height = 0;
-            if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
-            if (weakNumbers(r.data)) weakPages++;
-            return [r.data.text || ''];
+        return ocrCanvasFromImage(file, maxDim).then(function (raw) {
+          check();
+          return readPage(w, raw, 1).then(function (out) {
+            return [out.text || ''];
           });
         });
       }
@@ -2039,13 +2362,10 @@
           chain = chain.then(function () {
             check();
             return ocrCanvasFromPage(pdf, n, maxDim).then(function (c) {
-              return withTimeout(w.recognize(c, {}, { blocks: true }), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
-                c.width = 0; c.height = 0;
+              return readPage(w, c, n).then(function (out) {
                 done = n;
-                if (weakNumbers(r.data)) weakPages++;
-                var t = (r.data.text || '').replace(/\f/g, '\n').trim();
+                var t = (out.text || '').replace(/\f/g, '\n').trim();
                 collected.push(t);
-                if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
                 var now = Date.now(), per = now - lastPage;
                 lastPage = now;
                 if (o.onPage) o.onPage(n, t, pdf.numPages, per);
@@ -2058,10 +2378,22 @@
       });
     });
 
-    run.then(function (out) {
+    function done2(out, partial) {
       if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
+      settle.res({
+        pages: out, partial: !!partial,
+        weak: weakPages > 0,
+        doubt: weakPages > 0,
+        skewed: skewPages > 0,
+        numbers: numPages > 0,
+        conf: confCount ? confSum / confCount : null,
+        stats: pageStats
+      });
+    }
+
+    run.then(function (out) {
       if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
-      settle.res({ pages: out, partial: false, weak: weakPages > 0, conf: confCount ? confSum / confCount : null });
+      done2(out, false);
     }, function (e) {
       if (worker) { try { worker.terminate(); } catch (x) {} worker = null; }
       if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
@@ -2073,7 +2405,7 @@
       cancel: function () {
         if (cancelled) return;
         stop();
-        if (collected.length) settle.res({ pages: collected, partial: true, weak: weakPages > 0, conf: confCount ? confSum / confCount : null });
+        if (collected.length) done2(collected, true);
         else settle.rej(new Error(MSG_CANCEL));
       }
     };
@@ -2106,7 +2438,8 @@
   }
   function ocrNote(r) {
     if (r.partial) return 'ocr-partial';
-    if (r.weak) return 'ocr-numbers';
+    if (r.doubt) return 'ocr-numbers';
+    if (r.skewed && r.numbers) return 'ocr-skew';
     if (r.conf !== null && r.conf !== undefined && r.conf < 50) return 'ocr-low';
     return '';
   }
@@ -5159,6 +5492,6 @@
     },
     zipFiles: zipFiles,
     tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs, nupPdf: nupPdf },
-    _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, buildDocx: buildDocx, parseRanges: parseRanges }
+    _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, ocrPrep: ocrPrep, ocrSkew: ocrSkew, ocrScale: ocrScale, ocrGrey: ocrGrey, ocrFlatten: ocrFlatten, ocrCanvasFromImage: ocrCanvasFromImage, ocrWorker: ocrWorker, ocrOtsu: ocrOtsu, ocrRotate: ocrRotate, ocrRepairNumbers: ocrRepairNumbers, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);
