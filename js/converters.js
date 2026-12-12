@@ -2906,6 +2906,16 @@
   }
   function drawRichText(page, text, o) {
     var font = o.font, size = o.size, rot = o.rotate || 0;
+    /* With no digits in it the whole string can go in one piece: fontkit shapes
+       it and orders it correctly, and the words stay words when the text is
+       copied out. Digits are the only reason to cut a string into runs. */
+    if (!/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(text)) {
+      var only = { x: o.x, y: o.y, size: size, font: font, color: o.color, opacity: o.opacity == null ? 1 : o.opacity, rotate: o.PDFLib.degrees(rot) };
+      if (o.align === 'center') only.x = o.x - measureRich(font, text, size) / 2;
+      else if (o.align === 'right') only.x = o.x - measureRich(font, text, size);
+      page.drawText(text, only);
+      return;
+    }
     var runs = textRuns(text);
     var widths = runs.map(function (r) { return runWidth(font, r, size); });
     var total = widths.reduce(function (a, b) { return a + b; }, 0);
@@ -4450,6 +4460,10 @@
         function parmsOf(d, w, ch) {
           try {
             var dp = get(d, 'DecodeParms');
+            if (dp && dp.asArray) {
+              var list = dp.asArray();
+              dp = list.length ? resolve(list[list.length - 1]) : null;
+            }
             if (!dp || !dp.get) return null;
             return {
               Predictor: num(dp.get(Name.of('Predictor'))),
@@ -4459,23 +4473,104 @@
             };
           } catch (e) { return null; }
         }
+        /* Real files rarely say /DeviceRGB: a JPEG that went through a print
+           driver or a converter usually says /ICCBased with a profile stream.
+           Refusing those refused most ordinary pictures, so the number of
+           components in the profile is read instead of the name. */
+        function iccComponents(obj) {
+          /* the ICC entry is a stream, and a stream keeps its entries on .dict */
+          try {
+            var tgt = obj && obj.dict ? obj.dict : obj;
+            if (!tgt || !tgt.get) return 0;
+            return num(tgt.get(Name.of('N')));
+          } catch (e) { return 0; }
+        }
+        function csInfo(d) {
+          var raw = get(d, 'ColorSpace');
+          var name = nm(raw);
+          if (name === 'DeviceGray' || name === 'CalGray') return { ch: 1, name: name };
+          if (name === 'DeviceRGB' || name === 'CalRGB') return { ch: 3, name: name };
+          if (name === 'ICCBased') {
+            var n = iccComponents(raw);
+            return (n === 1 || n === 3) ? { ch: n, name: 'ICCBased' } : { ch: 0, name: 'ICCBased' };
+          }
+          var arr = arrOf(d.get(Name.of('ColorSpace')));
+          if (arr.length) {
+            var first = nm(arr[0]);
+            if (first === 'ICCBased') {
+              var n2 = iccComponents(arr[1]);
+              return (n2 === 1 || n2 === 3) ? { ch: n2, name: 'ICCBased' } : { ch: 0, name: 'ICCBased' };
+            }
+            if (first === 'DeviceGray' || first === 'CalGray') return { ch: 1, name: first };
+            if (first === 'DeviceRGB' || first === 'CalRGB') return { ch: 3, name: first };
+            return { ch: 0, name: first };
+          }
+          if (!name) return { ch: 3, name: '' };
+          return { ch: 0, name: name };
+        }
+        function asciiHex(src) {
+          var out = [], hi = -1;
+          for (var i = 0; i < src.length; i++) {
+            var c = src[i], v;
+            if (c === 62) break;
+            if (c >= 48 && c <= 57) v = c - 48;
+            else if (c >= 65 && c <= 70) v = c - 55;
+            else if (c >= 97 && c <= 102) v = c - 87;
+            else continue;
+            if (hi < 0) hi = v; else { out.push(hi * 16 + v); hi = -1; }
+          }
+          if (hi >= 0) out.push(hi * 16);
+          return new Uint8Array(out);
+        }
+        function ascii85(src) {
+          var out = [], s = '';
+          for (var k = 0; k < src.length; k++) {
+            var c = src[k];
+            if (c === 126) break;            // "~>"
+            if (c <= 32) continue;
+            s += String.fromCharCode(c);
+          }
+          var vals = [];
+          for (var j = 0; j < s.length; j++) {
+            var ch = s.charAt(j);
+            if (ch === 'z' && !vals.length) { out.push(0, 0, 0, 0); continue; }
+            vals.push(ch.charCodeAt(0) - 33);
+            if (vals.length === 5) {
+              var v = (((vals[0] * 85 + vals[1]) * 85 + vals[2]) * 85 + vals[3]) * 85 + vals[4];
+              out.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255);
+              vals = [];
+            }
+          }
+          if (vals.length) {
+            var m = vals.length;
+            while (vals.length < 5) vals.push(84);
+            var v2 = (((vals[0] * 85 + vals[1]) * 85 + vals[2]) * 85 + vals[3]) * 85 + vals[4];
+            var tail = [(v2 >>> 24) & 255, (v2 >>> 16) & 255, (v2 >>> 8) & 255, v2 & 255];
+            for (var q = 0; q < m - 1; q++) out.push(tail[q]);
+          }
+          return new Uint8Array(out);
+        }
+        /* ASCII85 and ASCIIHex are wrappers around the real encoding, not image
+           formats, so they are peeled off before the image is read. */
+        function stripAscii(bytes, filters) {
+          var fl = filters.slice(), data = bytes;
+          while (fl.length && (fl[0] === 'ASCII85Decode' || fl[0] === 'A85' || fl[0] === 'ASCIIHexDecode' || fl[0] === 'AHx')) {
+            var kind = fl.shift();
+            try { data = (kind === 'ASCIIHexDecode' || kind === 'AHx') ? asciiHex(data) : ascii85(data); }
+            catch (e) { return { bytes: bytes, filters: filters }; }
+          }
+          return { bytes: data, filters: fl };
+        }
         function streamBytes(stream) {
           try { return stream.contents || (stream.getContents ? stream.getContents() : null); } catch (e) { return null; }
         }
-        function colorsOf(d) {
-          var cs = nm(get(d, 'ColorSpace'));
-          if (!cs) {
-            var ca = arrOf(d.get(Name.of('ColorSpace')));
-            if (ca.length) cs = nm(ca[0]);
-          }
-          return cs;
-        }
         function toRGBA(d, stream, w, h) {
-          var filters = arrOf(d.get(Name.of('Filter'))).map(nm);
-          var cs = colorsOf(d);
+          var pre = stripAscii(streamBytes(stream) || new Uint8Array(0), arrOf(d.get(Name.of('Filter'))).map(nm));
+          var filters = pre.filters;
+          var info = csInfo(d);
           var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
-          var bytes = streamBytes(stream);
-          if (!bytes) return Promise.resolve(null);
+          var bytes = pre.bytes;
+          if (!bytes || !bytes.length) return Promise.resolve(null);
           if (filters.length === 1 && filters[0] === 'DCTDecode') {
             var blob = new Blob([bytes], { type: 'image/jpeg' });
             var draw = function (img) {
@@ -4502,7 +4597,7 @@
             });
           }
           if (bpc !== 8) return Promise.resolve(null);
-          var ch = cs === 'DeviceGray' ? 1 : (cs === 'DeviceRGB' || !cs) ? 3 : 0;
+          var ch = info.ch;
           if (!ch) return Promise.resolve(null);
           var raw;
           if (!filters.length) raw = bytes;
@@ -4527,11 +4622,12 @@
           try {
             var d = stream.dict;
             if (!d) return null;
-            var filters = arrOf(d.get(Name.of('Filter'))).map(nm);
+            var pre = stripAscii(streamBytes(stream) || new Uint8Array(0), arrOf(d.get(Name.of('Filter'))).map(nm));
+            var filters = pre.filters;
             var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
             if (bpc !== 8) return null;
-            var bytes = streamBytes(stream);
-            if (!bytes) return null;
+            var bytes = pre.bytes;
+            if (!bytes || !bytes.length) return null;
             var raw;
             if (!filters.length) raw = bytes;
             else if (filters.length === 1 && filters[0] === 'FlateDecode') raw = zlib.unzlibSync(bytes);
@@ -4607,40 +4703,36 @@
             var w = num(d.get(Name.of('Width'))), h = num(d.get(Name.of('Height')));
             if (!w || !h || Math.min(w, h) < minSide) { skipped.small = (skipped.small || 0) + 1; return; }
             var bpc = num(d.get(Name.of('BitsPerComponent'))) || 8;
-            var filters = arrOf(d.get(Name.of('Filter'))).map(nm);
-            var cs = nm(get(d, 'ColorSpace'));
-            if (!cs) {
-              var csArr = arrOf(d.get(Name.of('ColorSpace')));
-              if (csArr.length) cs = nm(csArr[0]);
-            }
-            var bytes = stream.contents || (stream.getContents ? stream.getContents() : null);
-            if (!bytes) { skipped.other = (skipped.other || 0) + 1; return; }
+            var info = csInfo(d);
+            var pre = stripAscii(stream.contents || (stream.getContents ? stream.getContents() : new Uint8Array(0)), arrOf(d.get(Name.of('Filter'))).map(nm));
+            var filters = pre.filters, bytes = pre.bytes;
+            if (!bytes || !bytes.length) { skipped.other = (skipped.other || 0) + 1; return; }
             var label = 'p' + (pi + 1) + '-' + safeName(key.replace(/^\//, ''), 'image');
             if (softMask || keyMask) {
               pending.push({ d: d, stream: stream, w: w, h: h, label: label, soft: softMask, key: keyMask });
               return;
             }
-            if (filters.length === 1 && filters[0] === 'DCTDecode' && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray' || !cs)) {
+            if (filters.length === 1 && filters[0] === 'DCTDecode' && bpc === 8 && info.ch) {
               out.push({ name: label + '.jpg', data: bytes });
               return;
             }
             /* Some writers (pdf-lib among them) store a PNG as raw pixels with no
                filter at all, so an unfiltered image is a real case, not a corrupt one. */
-            if (!filters.length && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray' || !cs)) {
-              var chRaw = (cs === 'DeviceGray' || !cs) ? 1 : 3;
+            if (!filters.length && bpc === 8 && info.ch) {
+              var chRaw = info.ch;
               if (bytes.length >= w * h * chRaw) {
                 out.push({ name: label + '.png', data: pngEncode(w, h, bytes, chRaw, zlib.zlibSync) });
                 return;
               }
             }
-            if (filters.length === 1 && filters[0] === 'FlateDecode' && bpc === 8 && (cs === 'DeviceRGB' || cs === 'DeviceGray')) {
+            if (filters.length === 1 && filters[0] === 'FlateDecode' && bpc === 8 && info.ch) {
               var parms = null;
               try {
                 var dp = get(d, 'DecodeParms');
                 if (dp && dp.get) {
                   parms = {
                     Predictor: num(dp.get(Name.of('Predictor'))),
-                    Colors: num(dp.get(Name.of('Colors'))) || (cs === 'DeviceGray' ? 1 : 3),
+                    Colors: num(dp.get(Name.of('Colors'))) || info.ch,
                     Columns: num(dp.get(Name.of('Columns'))) || w,
                     BitsPerComponent: num(dp.get(Name.of('BitsPerComponent'))) || 8
                   };
@@ -4651,8 +4743,8 @@
                 if (global.FF_DEBUG) console.log('unzlib failed', e && e.message, 'fflate?', !!(zlib && zlib.unzlibSync));
                 skipped.other = (skipped.other || 0) + 1; return;
               }
-              if (global.FF_DEBUG) console.log('inflated', raw.length, 'need', w * h * (cs === 'DeviceGray' ? 1 : 3), 'parms', JSON.stringify(parms));
-              var ch = cs === 'DeviceGray' ? 1 : 3;
+              if (global.FF_DEBUG) console.log('inflated', raw.length, 'need', w * h * info.ch, 'parms', JSON.stringify(parms));
+              var ch = info.ch;
               try { raw = unpredict(raw, parms, ch, 8, w); } catch (e) { skipped.other = (skipped.other || 0) + 1; return; }
               if (raw.length < w * h * ch) { skipped.other = (skipped.other || 0) + 1; return; }
               out.push({ name: label + '.png', data: pngEncode(w, h, raw, ch, zlib.zlibSync) });

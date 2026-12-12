@@ -583,3 +583,22 @@ Flows the audit listed as untested, now run through the real UI:
 | A tool panel at 390 px | all 21 panels measured: none overflows the viewport |
 
 Harness after the changes: conversion matrix 69/69, PDF tools 16/16, UI flows 13/13, batch 2 6/6 plus the expected refusal, batch 3 6/6, N-up 4/4, hostile documents 4/4.
+
+### Extract images: the shapes real files actually use (ff-2026-12-12-8)
+
+The audit found that a plain JPEG XObject came back as "unsupported". Two dictionary shapes were the cause, and both are ordinary in real files:
+
+- `/ColorSpace [/ICCBased ...]` instead of `/DeviceRGB`: every JPEG that went through a print driver or a converter says this. The number of components in the profile is now read (1 = grey, 3 = RGB).
+- `/Filter [/ASCII85Decode /FlateDecode]` instead of a single filter: ASCII85 and ASCIIHex are wrappers, so they are peeled off before the image encoding is read.
+
+| File | Before | After |
+|---|---|---|
+| synthetic ICCBased DCTDecode image on 2 pages (the auditor's case) | refused, "unsupported" | 1 JPEG |
+| synthetic ASCII85+Flate RGB image on 2 pages | refused, "unsupported" | 1 PNG |
+| arXiv 1706.03762 | 3 | 3 |
+| Arabic Wikipedia article, 36 pages | 5 (134 refused as unsupported) | 139 |
+| IRS W-9 | refused | refused, correctly: the file holds no images (pdfimages -list is empty) |
+| IRS 1040 | 1 | 1 |
+| 8-page 150 dpi scan | 8 | 8 |
+
+Watermark text: a string with no digits in it is now drawn as one run, so the words survive extraction. `mutool draw -F txt` returns the whole watermark as one line; `pdftotext` still splits a rotated line into single glyphs because of its layout heuristics, which is a poppler behaviour rather than a property of the file.
