@@ -164,3 +164,33 @@ input[type=range]{accent-color:var(--p)}
 
 /* keyboard users get a visible ring; touch and mouse clicks are unchanged */
 :focus-visible{outline:2px solid var(--p2);outline-offset:2px}
+
+/* Wide screens. On a phone the page is one column and that is right; on a 1440px screen it
+   was the same single column, 900px wide, centred in empty space, with the whole page
+   stacked 2272px tall. Nothing here changes a colour, a type size or a component: it widens
+   the column and puts the two halves of the job side by side, input on the left and what the
+   tools produce on the right. */
+@media (min-width:1080px){
+  .wrap{max-width:1360px}
+  main.wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:28px;row-gap:0;align-items:start}
+  main.wrap>.hero{grid-column:1/-1;grid-row:1;padding:24px 0 12px}
+  /* one side: choose the files and set the quality */
+  main.wrap>#drop{grid-column:1;grid-row:2}
+  main.wrap>#opts{grid-column:1;grid-row:3}
+  /* the other side: the files with their results, then the tools that work on them */
+  main.wrap>#listWrap{grid-column:2;grid-row:2}
+  main.wrap>#pdfTools{grid-column:2;grid-row:3;margin-top:18px}
+  /* everything that belongs to the whole page stays across both columns */
+  main.wrap>#arNote,main.wrap>#ocrnote,main.wrap>section.card:not(#pdfTools):not(#opts){grid-column:1/-1}
+  /* Before anything is added the right column is not blank: it says what will land there. */
+  #listWrap[hidden]{display:block}
+  #listWrap[hidden]>*{display:none}
+  #listWrap[hidden]::before{
+    content:"ستظهر الملفات هنا، ونتيجة كل ملف بجانبه، بمجرد إضافة ملف.\A Your files appear here, each one next to its result, as soon as you add one.";
+    white-space:pre-line;display:block;text-align:center;color:#6b7280;font-size:15px;line-height:1.9;
+    border:1px dashed var(--line,#e5e7eb);border-radius:16px;padding:34px 22px;background:#fff
+  }
+}
+@media (min-width:1080px) and (max-width:1180px){
+  main.wrap{column-gap:20px}
+}
