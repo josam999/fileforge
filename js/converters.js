@@ -123,7 +123,11 @@
       return pdfOpen({ data: new Uint8Array(buf), isEvalSupported: false }).promise.catch(function (e) {
         if (e && (e.name === 'PasswordException' || /password/i.test(e.message || ''))) throw codedError(MSG_PW, 'PDF_LOCKED');
         if (e && /invalid pdf|missing pdf|unexpected end|no pdf header|invalid header|bad xref|not a pdf|invalid|corrupt/i.test((e.name || '') + ' ' + (e.message || ''))) throw codedError(MSG_BADPDF, 'PDF_INVALID');
-        throw e;
+        /* Anything else that stops the file opening is still a file we cannot read, and the
+           library's own English sentence ("Page dictionary kid reference points to wrong type
+           of object") tells the reader nothing, in the wrong language, inside a right-to-left
+           box. It becomes the sentence the app already has for this. */
+        throw codedError(MSG_BADPDF, 'PDF_INVALID');
       });
     });
   }
@@ -470,6 +474,9 @@
         });
       })(p);
       return chain.then(function () { return { pages: pages, n: pdf.numPages }; });
+    }).catch(function (e) {
+      if (e && e.code) throw e;
+      throw codedError(MSG_BADPDF, 'PDF_INVALID');
     });
   }
 
