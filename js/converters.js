@@ -2028,7 +2028,11 @@
      paper brightness, and dividing by it turns a shadow into white paper without
      touching the ink. Two passes with a running sum keep it linear and small. */
   function ocrFlatten(grey, w, h) {
-    var r = Math.max(6, Math.round(Math.min(w, h) / 24));
+    /* The radius has to be wider than the letters, or the paper estimate swallows the
+       ink and the flattening inverts the text. It is taken from the long edge, with a
+       floor, because a wide short strip (a cropped line of print) would otherwise get a
+       radius of a few pixels. */
+    var r = Math.max(12, Math.min(150, Math.round(Math.max(w, h) / 30)));
     var tmp = new Uint8ClampedArray(w * h), bg = new Uint8ClampedArray(w * h);
     var x, y, base, acc, span = 2 * r + 1;
     for (y = 0; y < h; y++) {
@@ -2177,6 +2181,15 @@
     for (i = 0; i < bin.length; i++) if (flat.flat[i] < thr) { bin[i] = 1; ink++; }
     var ratio = ink / bin.length;
     var angle = ocrSkew(bin, w, h);
+    /* A page that is already straight, evenly lit and dark on white is a clean scan or a
+       clean render: the preparation has nothing to add there and can only soften it, so
+       the page is handed on untouched. A very wide short picture is a cropped line of
+       print, where the paper estimate has no room to work and does more harm than good;
+       it is left alone as well. */
+    var aspect = Math.max(w, h) / Math.max(1, Math.min(w, h));
+    if (aspect > 5 || (Math.abs(angle) < OCR_SKEW_MIN && flat.bgSd <= 8 && (flat.black || 0) <= 60)) {
+      return { canvas: canvas, skew: 0, ink: ratio, bgSd: flat.bgSd, untouched: true };
+    }
     /* The binary is only used to measure the tilt: the engine does its own thresholding
        and keeps more of the grey edge of a digit than a hard cut does, which is what
        decides a ٥ from a ٠ on a pale invoice. */
