@@ -269,6 +269,16 @@
   };
   $('#clearAll').onclick = function () { items.forEach(function (i) { if (i.url) URL.revokeObjectURL(i.url); }); items = []; renderAll(); };
 
+  /* A conversion runs in this tab and nowhere else. Reloading, closing the tab or pressing
+     back throws it away with no way to get it back, and a long PDF or an OCR run is minutes
+     of waiting. While something is still running the browser is asked to check first; when
+     nothing is running the page leaves quietly, because a finished result can be made again. */
+  window.addEventListener('beforeunload', function (e) {
+    if (items.some(function (i) { return i.state === 'working'; })) {
+      e.preventDefault(); e.returnValue = ''; return '';
+    }
+  });
+
   var drop = $('#drop'), input = $('#file');
   drop.onclick = function () { input.click(); };
   drop.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
