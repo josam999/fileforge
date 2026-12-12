@@ -2060,12 +2060,14 @@
     /* Dividing by the paper leaves faint grey ink at 200 and the paper at 255, which is
        less contrast than the photo started with: the engine then drops the light
        numbers of an old invoice. The darkest few percent of the page is taken as the
-       ink and stretched to black, so pale print comes back as print. */
+       ink and stretched to black, so pale print comes back as print. Only pale ink is
+       stretched: on a halftone newspaper the dots are already near black, and pushing
+       them harder turns the screen into noise the engine reads worse. */
     var hist = new Float64Array(256), i2;
     for (i2 = 0; i2 < out.length; i2++) hist[out[i2]]++;
     var want = out.length * 0.02, run = 0, lo = 0;
     for (i2 = 0; i2 < 256; i2++) { run += hist[i2]; if (run >= want) { lo = i2; break; } }
-    if (lo > 0 && lo < 220) {
+    if (lo > 140 && lo < 220) {
       var scale = 255 / (255 - lo);
       for (i2 = 0; i2 < out.length; i2++) {
         var sv = (out[i2] - lo) * scale;
