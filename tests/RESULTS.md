@@ -650,3 +650,35 @@ Defects found and fixed in this pass:
 2. The metadata read could land after the reader started typing and replace what they wrote. A field is now only filled if it is untouched.
 3. An unsupported pair surfaced as the English-only "Unsupported: pdf > pdf". Now a bilingual message that names both formats.
 4. At 320 px the header row was 13 px too wide, so the page scrolled sideways. The bar now wraps under 400 px.
+
+### Round three, part two (ff-2026-12-12-11)
+
+Help claims checked line by line against the code, with evidence:
+
+| Claim | Verdict |
+|---|---|
+| everything runs in the browser, files are never uploaded | true: no request carries file data |
+| Word/Excel/PPT/RTF/TXT/HTML/MD to PDF gives an image PDF | true: a real .docx converted to PDF has 1 character of extractable text |
+| PDF to Word/TXT keeps Arabic in order and joined | true: checked on real articles |
+| images to PDF supports JPG/PNG/WEBP/BMP/TIFF/SVG | true: registry lists them |
+| split can make one file per page, one file of ranges, or one file per range | true: the checkbox exists and works |
+| page size offers A4/A3/A5/Letter/Legal, portrait/landscape/auto | true: options present, text stays selectable |
+| insert with 0 puts the pages first | true |
+| N-up keeps the text selectable | true: pdftotext reads the N-up output |
+| protect defaults to AES-256 and offers RC4-128 | true: qpdf reports R=6 and R=3 |
+| unlocking needs the file's password | FALSE for owner-password files, which open without one. Help and the panel text corrected |
+| clearing a field deletes its value | true, but the panel now refuses a save when every field is empty; help corrected |
+| page numbers and watermark are real text | true: embedded font, ToUnicode, selectable |
+| form values in Arabic are drawn as an image and the result is flattened | true: filled form has no extractable Arabic and is flattened |
+| redaction removes the text under the box | true: pdftotext returns nothing for the redacted page |
+| extract images leaves out JPEG 2000 and CCITT | true by code path (no such file on hand to trigger it) |
+| encrypted pages are drawn as images by split/organise | true: the enc-raster path exists and reports itself |
+| OCR takes about 2-10 seconds a page | true: 8 pages of a real scan took about 4 s |
+
+Also this pass:
+- A real 206 MB PDF (216,066,367 bytes, one 9000x8000 image): PDF to TXT refuses in 1.3 s with the scanned-image message, page preview renders in 1.4 s, the tab stays alive.
+- The tool pickers had no size guard while the converter refuses above 300 MB, so a huge file dropped into a tool was accepted and could kill the tab. The same limit now applies there.
+- Keyboard only: the run button takes focus, Enter runs the job, the download link takes focus and has text. No visible control is missing a name.
+- English: every panel, the hero, the header and the footer contain no Arabic except the language switch and the deliberate Arabic-Indic sample in the digits label.
+- Contrast: body 5.57, muted 5.96, limit lines 17.81, primary button 7.9, tab 17.81, footer 5.57, all above the 4.5 AA line for their sizes.
+- Arabic: three strings in the compress tool were in Egyptian dialect while the rest of the interface is standard Arabic; they are rewritten. The unlock text said a file whose password you do not know cannot be opened, which is untrue for owner-password files.

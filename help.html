@@ -77,7 +77,7 @@
   <h3>بيانات الملف</h3>
   <ul>
     <li>اعرض وحرّر العنوان والمؤلف والموضوع والكلمات المفتاحية، وهي ما يظهر في خصائص الملف.</li>
-    <li class="lim">ترك الحقل فارغًا يحذف قيمته من الملف، والموقع لا يحفظ نسخة من القيم القديمة.</li>
+    <li class="lim">ترك الحقل فارغًا يحذف قيمته من الملف، والموقع لا يحفظ نسخة من القيم القديمة. إن تركت الحقول الأربعة فارغة فلا يوجد ما يُحفط، ولا يُنشأ ملف جديد ولا تُمس بيانات الملف.</li>
   </ul>
   <h3>الفهرس (الإشارات المرجعية)</h3>
   <ul>
@@ -125,7 +125,7 @@
   <h3>الحماية بكلمة سر وإزالة الحماية</h3>
   <ul>
     <li>الحماية تشفّر الملف بكلمة سر تختارها. الافتراضي AES-256، ويمكن اختيار RC4-128 لتوافق أجهزة قديمة.</li>
-    <li>إزالة الحماية تحتاج كلمة السر الحالية للملف.</li>
+    <li>إزالة الحماية تحتاج كلمة سر المستخدم إن كان الملف محميًا بها؛ أمّا الملفات التي تحمل كلمة سر مالك فقط (كثير من الملفات المنزّلة من المواقع) فيزيلها الموقع دون كلمة سر.</li>
     <li class="lim">لا يمكن استرجاع كلمة سر منسية. الموقع لا يحفظها.</li>
     <li class="lim">إذا كان الملف مشفّرًا ولا يمكن فتحه، تُعاد صفحاته كصور، فيفقد النص القابل للتحديد.</li>
   </ul>
@@ -223,7 +223,7 @@
     <h3>File details</h3>
     <ul>
       <li>Read and edit the title, author, subject and keywords: what a PDF viewer shows under document properties.</li>
-      <li class="lim">Clearing a box removes that value from the file, and nothing here keeps a copy of the old one.</li>
+      <li class="lim">Clearing a box removes that value from the file, and nothing here keeps a copy of the old one. If every box is empty there is nothing to save, so no copy is made and the file is left as it was.</li>
     </ul>
     <h3>Bookmarks</h3>
     <ul>
@@ -271,7 +271,7 @@
     <h3>Password protection and unlocking</h3>
     <ul>
       <li>Protection encrypts the file with a password you choose. AES-256 by default, with RC4-128 available for older devices.</li>
-      <li>Unlocking needs the file's current password.</li>
+      <li>Unlocking needs the file's user password when it has one. Files that carry only an owner password, which is what many downloads use, are unlocked without asking for one.</li>
       <li class="lim">A forgotten password cannot be recovered. Nothing is stored here.</li>
       <li class="lim">If a file is encrypted and cannot be opened, its pages are rebuilt as images and selectable text is lost.</li>
     </ul>

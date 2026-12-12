@@ -57,9 +57,19 @@
     });
   });
 
+  /* The main converter refuses a file above this size with an explanation; the
+     tool pickers used to take anything and let the tab die on a huge file. */
+  var MAX_FILE = 300 * 1024 * 1024;
+  function tooBig(f) {
+    if (f.size <= MAX_FILE) return false;
+    note(input.getAttribute('data-for') || current, t('tooBig').replace('NUM', Math.round(f.size / 1048576)), 'bad');
+    return true;
+  }
   input.addEventListener('change', function () {
     var tool = input.getAttribute('data-for') || current;
     var picked = Array.prototype.slice.call(input.files || []);
+    if (!picked.length) return;
+    picked = picked.filter(function (f) { return !tooBig(f); });
     if (!picked.length) return;
     var ok = [], bad = [];
     picked.forEach(function (f) {
@@ -1016,6 +1026,7 @@
   if (input2) input2.addEventListener('change', function () {
     var f = (input2.files || [])[0];
     if (!f) return;
+    if (tooBig(f)) { insertOther = null; cmpOther = null; return; }
     if (!isPdf(f)) { note('insert', t('t_badtype'), 'bad'); return; }
     insertOther = f;
     cmpOther = f;
