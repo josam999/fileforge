@@ -29,7 +29,10 @@
 
   /* ---------- helpers ---------- */
   function ext(name) { var m = /\.([^.]+)$/.exec(name || ''); return m ? m[1].toLowerCase() : ''; }
-  function base(name) { return (name || 'file').replace(/\.[^.]+$/, ''); }
+  /* The result name is the person's own name with a new extension, so it goes through the
+     same sanitiser ZIP entries use: a name that cannot be saved is refused by the system at
+     the exact moment they think the file arrived, and nothing on the page can explain it. */
+  function base(name) { return safeName((name || 'file').replace(/\.[^.]+$/, ''), 'file'); }
   function blobOf(data, type) { return new Blob([data], { type: type }); }
   function textBlob(s, type) { return blobOf(s, (type || 'text/plain') + ';charset=utf-8'); }
   function readText(file) { return file.text(); }
@@ -4141,8 +4144,11 @@
       .replace(/[\\/:*?"<>|\u202a-\u202e]/g, ' ')
       .replace(/\s+/g, ' ')
       .replace(/^[.\s]+/, '')
+      .replace(/[.\s]+$/, '')
       .trim();
-    if (out.length > 60) out = out.slice(0, 60).trim();
+    if (out.length > 60) out = out.slice(0, 60).replace(/[.\s]+$/, '');
+    // Windows refuses these names outright, whatever extension follows them.
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(out)) out += '-file';
     if (!out || /^\.+$/.test(out)) out = fallback || 'file';
     return out;
   }
