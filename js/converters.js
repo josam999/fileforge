@@ -3939,7 +3939,6 @@
 
   /* ================= Batch 2: bookmarks, split by bookmarks, long image, embedded images ================= */
   var MSG_NO_BOOKMARKS = 'هذا الملف لا يحتوي فهرسًا (إشارات مرجعية). / This file has no bookmarks.';
-  var MSG_LONG_BIG = 'الصفحات أكثر من أن تخرج في صورة واحدة على هذا الجهاز. / There are too many pages for one image on this device.';
 
   /* Any name that ends up in a ZIP entry or a download goes through this first:
      a bookmark title is file content, and file content must never be able to
@@ -4072,13 +4071,23 @@
       var marks = bm.items.filter(function (it) { return it.page > 0 && (!o.topOnly || it.depth === 0); });
       if (!marks.length) throw codedError(MSG_NO_BOOKMARKS, 'NO_BOOKMARKS');
       marks.sort(function (a, b) { return a.page - b.page; });
+      /* Several bookmarks usually start on the same page (a section and its first
+         subsections, for instance). Treating each as its own chapter produced one
+         file per bookmark, and those files were identical copies of the same page:
+         on a real 15-page paper, 22 bookmarks gave 22 files. Bookmarks that start
+         on the same page now share one group, named after the first of them. */
       var groups = [];
-      marks.forEach(function (m, i) {
-        var start = m.page;
-        var end = (i + 1 < marks.length) ? Math.max(start, marks[i + 1].page - 1) : bm.pages;
+      marks.forEach(function (m) {
+        var last = groups[groups.length - 1];
+        if (last && last.start === m.page) { last.titles.push(m.title); return; }
+        groups.push({ start: m.page, titles: [m.title] });
+      });
+      groups.forEach(function (g, i) {
+        var start = g.start;
+        var end = (i + 1 < groups.length) ? Math.max(start, groups[i + 1].start - 1) : bm.pages;
         var pages = [];
         for (var p = start; p <= end; p++) pages.push(p);
-        groups.push({ pages: pages, label: safeName(m.title, 'chapter') + '-' + (start === end ? start : start + '-' + end) });
+        groups[i] = { pages: pages, label: safeName(g.titles[0], 'chapter') + '-' + (start === end ? start : start + '-' + end) };
       });
       return splitNamedGroups(file, PDFLib, groups, o);
     }).catch(function (e) { throw pdfLibFail(e); });
@@ -4103,8 +4112,14 @@
       return chain.then(function () {
         var totalH = sizes.reduce(function (a, s) { return a + s.h; }, 0);
         if (width * totalH > MAX_PX) {
-          var fit = Math.floor(MAX_PX / totalH);
-          throw codedError(MSG_LONG_BIG + ' (' + n + ' / ' + Math.max(1, fit) + ')', 'LONG_TOO_BIG');
+          /* Saying "36 / 393" told nobody anything: the second number was the width
+             that would fit, printed as if it were a page count. The message now
+             names the width to try, which is the one thing the reader can act on. */
+          var fitW = Math.max(120, Math.floor(MAX_PX / totalH));
+          throw codedError(
+            'هذا الملف طويل جدًا لصورة واحدة بعرض ' + width + ' بكسل: ' + n + ' صفحة تحتاج مساحة أكبر من حد الجهاز. جرّب عرضًا أصغر، مثل ' + fitW + ' بكسل، أو اقصص الملف إلى صفحات أقل. / ' +
+            'This file is too long for one image at ' + width + ' px wide: ' + n + ' pages need more than this device can hold. Try a smaller width, about ' + fitW + ' px, or split the file into fewer pages.',
+            'LONG_TOO_BIG');
         }
         var c = document.createElement('canvas');
         c.width = width; c.height = totalH;

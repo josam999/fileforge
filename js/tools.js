@@ -1103,7 +1103,8 @@
     if (!BM.file) { note('bookmarks', t('t_needfiles'), 'bad'); return; }
     bmSplit.disabled = true;
     var p = prog('bookmarks');
-    FF.tools.splitByBookmarks(BM.file, {}).then(function (r) {
+    var topEl = document.getElementById('bmTop');
+    FF.tools.splitByBookmarks(BM.file, { topOnly: !!(topEl && topEl.checked) }).then(function (r) {
       var extra = document.createElement('div');
       extra.className = 'sizes';
       extra.textContent = (r.files || 1) + ' \u00b7 ' + t('n_bm_split');
