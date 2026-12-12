@@ -1,0 +1,31 @@
+const puppeteer = require('puppeteer-core');
+(async () => {
+  const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  const p = await b.newPage();
+  await p.setViewport({ width: 1000, height: 1000 });
+  p.on('pageerror', e => console.log('PAGEERR', e.message));
+  await p.goto('http://localhost:8123/index.html', { waitUntil: 'networkidle2' });
+  await p.evaluate(async () => {
+    document.querySelector('.tab[data-tool="extract"]').click();
+    const inp = document.getElementById('toolFile');
+    inp.setAttribute('data-for', 'extract');
+    const blob = await (await fetch('/out-real/masr.pdf')).blob();
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'masr.pdf', { type: 'application/pdf' }));
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await new Promise(r => setTimeout(r, 1200));
+  await p.evaluate(() => document.querySelector('[data-run="extract"]').click());
+  await p.waitForFunction(() => document.querySelector('[data-res="extract"] a[download]'), { timeout: 90000 }).catch(() => {});
+  await new Promise(r => setTimeout(r, 800));
+  const withDefault = await p.evaluate(() => document.querySelector('[data-res="extract"]').innerText.replace(/\n/g, ' ').slice(0, 200));
+  console.log('default 64px:', withDefault);
+  await p.select('#tExtractMin', '0');
+  await p.evaluate(() => document.querySelector('[data-run="extract"]').click());
+  await new Promise(r => setTimeout(r, 6000));
+  const anySize = await p.evaluate(() => document.querySelector('[data-res="extract"]').innerText.replace(/\n/g, ' ').slice(0, 200));
+  console.log('any size:', anySize);
+  await p.screenshot({ path: '/downloads/local-extract.png' });
+  await b.close();
+})();

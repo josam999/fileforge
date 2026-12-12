@@ -602,3 +602,7 @@ The audit found that a plain JPEG XObject came back as "unsupported". Two dictio
 | 8-page 150 dpi scan | 8 | 8 |
 
 Watermark text: a string with no digits in it is now drawn as one run, so the words survive extraction. `mutool draw -F txt` returns the whole watermark as one line; `pdftotext` still splits a rotated line into single glyphs because of its layout heuristics, which is a poppler behaviour rather than a property of the file.
+
+### Extract images: the message names each reason (ff-2026-12-12-9)
+
+On the Arabic article مصر (23 pages, 62 images: 60 ICCBased and 2 DeviceGray) the panel reported "28 صورة · 34 صورة لم تُستخرج (مقنّعة أو بصيغة غير مدعومة)". The 34 were not masked and not unsupported: they are smaller than the 64 px minimum the panel sets, and the old message lumped every reason into one phrase. The summary now names each reason with its count ("34 صورة أصغر من الحد الذي اخترته"), and choosing "any size" returns all 62.

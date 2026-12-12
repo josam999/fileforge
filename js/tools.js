@@ -384,9 +384,15 @@
         } else if (r.note === 'pdf-images' || r.note === 'zip-images') {
           extra = document.createElement('div');
           extra.className = 'sizes';
+          /* Each reason is named with its own count. Saying "masked or an
+             unsupported format" over a pile of small icons told the reader the
+             wrong thing about their own file. */
           var sk = r.skipped || {};
-          var skN = (sk.mask || 0) + (sk.small || 0) + (sk.other || 0);
-          extra.textContent = (r.count || 0) + ' ' + t('t_images') + (skN ? ' \u00b7 ' + skN + ' ' + t('t_images_skipped') : '');
+          var parts = [];
+          if (sk.small) parts.push(sk.small + ' ' + t('t_skip_small'));
+          if (sk.mask) parts.push(sk.mask + ' ' + t('t_skip_mask'));
+          if (sk.other) parts.push(sk.other + ' ' + t('t_skip_other'));
+          extra.textContent = (r.count || 0) + ' ' + t('t_images') + (parts.length ? ' \u00b7 ' + parts.join(' \u00b7 ') : '');
         } else if (r.note === 'pdf-bookmarks') {
           extra = document.createElement('div');
           extra.className = 'sizes';
