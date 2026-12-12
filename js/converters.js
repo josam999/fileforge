@@ -4370,6 +4370,77 @@
     }).catch(function (e) { throw pdfLibFail(e); });
   }
 
+  /* Crop that really removes. The kept part of each page it is asked to crop is drawn
+     into an image and that page is rebuilt from the image, so nothing outside the box
+     survives there. Pages it was not asked to crop are copied through untouched, in their
+     place: a crop of one page must never drop the rest of the document. The price is the
+     one every flattened page pays, and only the cropped pages pay it: their text stops
+     being selectable. The editable crop above is unchanged and stays the default. */
+  function cropPdfFlatten(file, o) {
+    o = o || {};
+    var r0 = o.rect || {};
+    var rect = { x: clampFrac(r0.x), y: clampFrac(r0.y), w: clampFrac(r0.w), h: clampFrac(r0.h) };
+    if (rect.w < 0.02 || rect.h < 0.02) return Promise.reject(codedError(MSG_CROP_SMALL, 'CROP_SMALL'));
+    if (rect.x + rect.w > 1) rect.w = 1 - rect.x;
+    if (rect.y + rect.h > 1) rect.h = 1 - rect.y;
+    var dpi = Math.max(72, Math.min(300, +o.dpi || 150));
+    return Promise.all([loadPdfLib(), openPdf(file)]).then(function (r) {
+      var PDFLib = r[0], pj = r[1];
+      return pdfPagesReady(PDFLib, file).then(function (src) {
+        var pages = src.getPages();
+        var total = pages.length;
+        var wanted = (o.pages && o.pages.length)
+          ? o.pages.map(function (p) { return Math.round(+p) - 1; }).filter(function (i) { return i >= 0 && i < total; })
+          : pages.map(function (_, i) { return i; });
+        if (!wanted.length) throw codedError(MSG_CROP_SMALL, 'CROP_SMALL');
+        var want = {};
+        wanted.forEach(function (i) { want[i] = 1; });
+        return PDFLib.PDFDocument.create().then(function (out) {
+          var chain = Promise.resolve(), done = 0;
+          for (var i = 0; i < total; i++) (function (idx) {
+            chain = chain.then(function () {
+              if (!want[idx]) {
+                /* Not selected: carried over as it is, still text, still selectable. */
+                return out.copyPages(src, [idx]).then(function (cp) { out.addPage(cp[0]); });
+              }
+              return pj.getPage(idx + 1).then(function (page) {
+                var v0 = page.getViewport({ scale: 1 });
+                var vp = page.getViewport({ scale: dpi / 72 });
+                var c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(vp.width));
+                c.height = Math.max(1, Math.round(vp.height));
+                var ctx = c.getContext('2d');
+                ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+                return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function () {
+                  var sx = Math.round(rect.x * c.width), sy = Math.round(rect.y * c.height);
+                  var sw = Math.max(1, Math.round(rect.w * c.width)), sh = Math.max(1, Math.round(rect.h * c.height));
+                  var kept = document.createElement('canvas');
+                  kept.width = sw; kept.height = sh;
+                  kept.getContext('2d').drawImage(c, sx, sy, sw, sh, 0, 0, sw, sh);
+                  c.width = 0; c.height = 0;
+                  return canvasBlob(kept, 'image/jpeg', 0.9).then(function (b) {
+                    return b.arrayBuffer().then(function (ab) {
+                      kept.width = 0; kept.height = 0;
+                      var wPt = v0.width * rect.w, hPt = v0.height * rect.h;
+                      var pg = out.addPage([wPt, hPt]);
+                      return out.embedJpg(new Uint8Array(ab)).then(function (img) {
+                        pg.drawImage(img, { x: 0, y: 0, width: wPt, height: hPt });
+                      });
+                    });
+                  });
+                });
+              }).then(function () { done++; if (o.onProgress) o.onProgress(done / total); });
+            });
+          })(i);
+          return chain.then(function () { return out.save(); }).then(function (bytes) {
+            var blob = blobOf(bytes, 'application/pdf');
+            return { blob: blob, name: base(file.name) + '-cropped-flat.pdf', note: 'pdf-cropped-flat', pages: total, cropped: wanted.length, total: total, after: blob.size, before: file.size };
+          });
+        });
+      });
+    }).catch(function (e) { throw (e && e.code) ? e : pdfLibFail(e); });
+  }
+
   var PAPERS = { a4: [595.28, 841.89], a3: [841.89, 1190.55], a5: [419.53, 595.28], letter: [612, 792], legal: [612, 1008] };
 
   function paperSize(name, orient, vw, vh) {
@@ -5396,6 +5467,12 @@
         });
       });
     }
+    function pageBox(doc, num) {
+      return doc.getPage(num).then(function (pg) {
+        var vp = pg.getViewport({ scale: 1 });
+        return { w: vp.width, h: vp.height };
+      });
+    }
     function diff(a, b) {
       var w = Math.min(a.width, b.width), h = Math.min(a.height, b.height);
       if (!w || !h) return 1;
@@ -5412,6 +5489,7 @@
       }
       return changed / total;
     }
+    function ptSize(b) { return b ? Math.round(b.w) + '\u00d7' + Math.round(b.h) + ' pt' : '?'; }
     return Promise.all([openPdf(fileA), openPdf(fileB)]).then(function (d) {
       var A = d[0], B = d[1];
       var n = Math.max(A.numPages, B.numPages);
@@ -5423,23 +5501,31 @@
         chain = chain.then(function () {
           var hasA = num <= A.numPages, hasB = num <= B.numPages;
           return Promise.all([
-            hasA ? A.getPage(num).then(function (pg) { return width / pg.getViewport({ scale: 1 }).width; }) : Promise.resolve(1),
-            hasB ? B.getPage(num).then(function (pg) { return width / pg.getViewport({ scale: 1 }).width; }) : Promise.resolve(1)
-          ]).then(function (sc) {
-            return Promise.all([hasA ? render(A, num, sc[0]) : null, hasB ? render(B, num, sc[1]) : null]);
-          }).then(function (cs) {
-            var a = cs[0], b = cs[1];
+            hasA ? pageBox(A, num) : null,
+            hasB ? pageBox(B, num) : null
+          ]).then(function (bx) {
+            var ba = bx[0], bb = bx[1];
+            return Promise.all([
+              hasA ? render(A, num, width / ba.w) : null,
+              hasB ? render(B, num, width / bb.w) : null
+            ]).then(function (cs) { return { cs: cs, ba: ba, bb: bb }; });
+          }).then(function (r2) {
+            var a = r2.cs[0], b = r2.cs[1], ba = r2.ba, bb = r2.bb;
             var ratio;
             if (!a || !b) ratio = 1;
             else ratio = diff(a, b);
-            var changed = ratio > 0.001 || !a || !b;
+            /* Two blank pages of different sizes are not the same page. The pixel
+               comparison only looks at the smaller of the two, so a blank A4 against a
+               blank Letter page used to come out identical. */
+            var sameSize = !!(ba && bb) && Math.abs(ba.w - bb.w) <= 1 && Math.abs(ba.h - bb.h) <= 1;
+            var changed = ratio > 0.001 || !a || !b || !sameSize;
             if (changed) changedPages++;
             var shotA = '', shotB = '';
             if (changed && changedPages <= MAX_SHOTS) {
               if (a) shotA = a.toDataURL('image/jpeg', 0.6);
               if (b) shotB = b.toDataURL('image/jpeg', 0.6);
             }
-            rows.push({ page: num, ratio: ratio, inA: hasA, inB: hasB, shotA: shotA, shotB: shotB });
+            rows.push({ page: num, ratio: ratio, inA: hasA, inB: hasB, shotA: shotA, shotB: shotB, sameSize: sameSize, sizeA: ba, sizeB: bb });
             if (a) { a.width = 0; a.height = 0; }
             if (b) { b.width = 0; b.height = 0; }
             if (o.onProgress) o.onProgress(num / n);
@@ -5464,9 +5550,18 @@
           'so a moved word or a changed number counts. Colours and antialiasing can also count as a change.</p>' +
           '<table><thead><tr><th>Page</th><th>Change</th><th>First file</th><th>Second file</th></tr></thead><tbody>';
         rows.forEach(function (r) {
-          html += '<tr><td>' + r.page + '</td><td class="' + (r.ratio > 0.001 || !r.inA || !r.inB ? 'diff' : 'same') + '">' +
-            (r.inA && r.inB ? (r.ratio * 100).toFixed(2) + '%' : (!r.inA ? 'only in the second file' : 'only in the first file')) +
-            '</td><td>' + (r.shotA ? '<img alt="" src="' + r.shotA + '">' : '') + '</td><td>' +
+          var isDiff = r.ratio > 0.001 || !r.inA || !r.inB || r.sameSize === false;
+          var label;
+          if (!r.inA) label = 'only in the second file';
+          else if (!r.inB) label = 'only in the first file';
+          else {
+            label = (r.ratio * 100).toFixed(2) + '%';
+            if (r.sameSize === false) {
+              label += ' \u00b7 different page size (' + ptSize(r.sizeA) + ' vs ' + ptSize(r.sizeB) + ')';
+            }
+          }
+          html += '<tr><td>' + r.page + '</td><td class="' + (isDiff ? 'diff' : 'same') + '">' +
+            label + '</td><td>' + (r.shotA ? '<img alt="" src="' + r.shotA + '">' : '') + '</td><td>' +
             (r.shotB ? '<img alt="" src="' + r.shotB + '">' : '') + '</td></tr>';
         });
         html += '</tbody></table></html>';
@@ -5572,7 +5667,7 @@
 
     },
     zipFiles: zipFiles,
-    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs, nupPdf: nupPdf },
+    tools: { imagesToPdf: imagesToPdf, mergePdfs: mergePdfs, splitPdf: splitPdf, compressPdf: compressPdf, organizePdf: organizePdf, loadPdf: loadPdf, protectPdf: protectPdf, unlockPdf: unlockPdf, addPageNumbers: addPageNumbers, addWatermark: addWatermark, pagePreview: pagePreview, signPdf: signPdf, formFields: formFields, fillForm: fillForm, cropPdf: cropPdf, cropPdfFlatten: cropPdfFlatten, resizePdf: resizePdf, insertPages: insertPages, getMeta: getMeta, setMeta: setMeta, parseRangeGroups: parseRangeGroups, readBookmarks: readBookmarks, setBookmarks: setBookmarks, splitByBookmarks: splitByBookmarks, longImage: longImage, extractImages: extractImages, redactPdf: redactPdf, compressToSize: compressToSize, comparePdfs: comparePdfs, nupPdf: nupPdf },
     _internal: { detectTables: detectTables, splitColumns: splitColumns, lineify: lineify, structureDoc: structureDoc, checkExtractable: checkExtractable, pdfParagraphs: pdfParagraphs, parseCsv: parseCsv, ocrJob: ocrJob, ocrPrep: ocrPrep, ocrInkCrop: ocrInkCrop, ocrSkew: ocrSkew, ocrScale: ocrScale, ocrGrey: ocrGrey, ocrFlatten: ocrFlatten, ocrCanvasFromImage: ocrCanvasFromImage, ocrWorker: ocrWorker, ocrOtsu: ocrOtsu, ocrRotate: ocrRotate, ocrRepairNumbers: ocrRepairNumbers, buildDocx: buildDocx, parseRanges: parseRanges }
   };
 })(window);

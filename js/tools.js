@@ -244,7 +244,14 @@
         job = FF.tools.addPageNumbers(files[0], {
           position: document.getElementById('tNumPos').value,
           style: document.getElementById('tNumStyle').value,
-          start: +document.getElementById('tNumStart').value || 1,
+          /* 0 is a real start: the first page is numbered 0. Only an empty box
+             falls back to 1, and a negative or junk value does too. */
+          start: (function (v) {
+            v = String(v == null ? '' : v).trim();
+            if (!v) return 1;
+            var n = Math.floor(+v);
+            return (isFinite(n) && n >= 0) ? n : 1;
+          })(document.getElementById('tNumStart').value),
           arabicDigits: document.getElementById('tNumAr').checked,
           onProgress: p
         });
@@ -259,7 +266,14 @@
         });
       } else if (tool === 'crop') {
         var cropAll = document.getElementById('cropAll').checked;
-        job = FF.tools.cropPdf(files[0], { rect: CR.frac, pages: cropAll ? null : [CR.page + 1], onProgress: p });
+        var cropPages = cropAll ? null : [CR.page + 1];
+        var flatEl = document.getElementById('cropFlatten');
+        /* Two separate tools: the default only narrows the page and keeps the file
+           editable, the other rebuilds the page from the kept area and really
+           removes everything outside it. */
+        job = (flatEl && flatEl.checked)
+          ? FF.tools.cropPdfFlatten(files[0], { rect: CR.frac, pages: cropPages, onProgress: p })
+          : FF.tools.cropPdf(files[0], { rect: CR.frac, pages: cropPages, onProgress: p });
       } else if (tool === 'pagesize') {
         job = FF.tools.resizePdf(files[0], {
           paper: document.getElementById('tPaper').value,
@@ -333,6 +347,15 @@
           warn.className = 'sizes';
           warn.textContent = t(noGain ? 'n_pdf_nogain' : 'n_pdf_raster');
           extra.appendChild(warn);
+          /* A named target is a promise the tool cannot always keep. When the smallest
+             file it reached is still bigger, the result says so and gives both numbers. */
+          if (r.target > 0) {
+            var tl = document.createElement('div');
+            tl.className = r.hit ? 'sizes' : 'bad';
+            tl.textContent = t(r.hit ? 't_target_res_hit' : 't_target_res_miss')
+              .replace('NUM', fmt(r.target)).replace('NUM2', fmt(r.after));
+            extra.appendChild(tl);
+          }
         } else if (r.note === 'pdf-locked') {
           extra = document.createElement('div');
           extra.className = 'sizes';
@@ -353,10 +376,13 @@
           extra = document.createElement('div');
           extra.className = 'sizes';
           extra.textContent = (r.pages || 0) + ' ' + t('t_pages') + ' \u00b7 ' + t('n_pdf_watermark');
-        } else if (r.note === 'pdf-cropped') {
+        } else if (r.note === 'pdf-cropped' || r.note === 'pdf-cropped-flat') {
           extra = document.createElement('div');
           extra.className = 'sizes';
-          extra.textContent = t('n_pdf_cropped') + ' ' + t(document.getElementById('cropAll').checked ? 'n_crop_all' : 'n_crop_one');
+          var cropKey = r.note === 'pdf-cropped-flat'
+            ? ((r.cropped >= r.pages) ? 'n_pdf_cropped_flat_all' : 'n_pdf_cropped_flat')
+            : 'n_pdf_cropped';
+          extra.textContent = t(cropKey) + ' ' + t(document.getElementById('cropAll').checked ? 'n_crop_all' : 'n_crop_one');
         } else if (r.note === 'pdf-paper') {
           extra = document.createElement('div');
           extra.className = 'sizes';
@@ -673,6 +699,11 @@
     }
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    /* Next and Previous were drawn and enabled, but nothing was listening to them,
+       so the preview stayed on page 1 and a "current page" signature landed there. */
+    var sPrev = document.getElementById('sigPrev'), sNext = document.getElementById('sigNext');
+    if (sPrev) sPrev.addEventListener('click', function () { if (SG.page > 0) signRender(SG.page - 1); });
+    if (sNext) sNext.addEventListener('click', function () { if (SG.page < SG.pages - 1) signRender(SG.page + 1); });
   })();
 
   function cropInk(c) {

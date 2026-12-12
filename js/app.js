@@ -54,12 +54,22 @@
   /* A file this large cannot be held in a phone's memory together with its
      output, and the tab would be killed without an explanation. */
   var MAX_FILE = 300 * 1024 * 1024;
+  /* One pick can reach this function twice: a drop that also fires a picker change, or a
+     picker that hands the same file back twice. A file added a moment ago is not added
+     again, so one pick makes one row. Picking the same file again later is a deliberate
+     second copy and still works. */
+  var recentlyAdded = Object.create(null);
+  function fileKey(f) { return [f.name, f.size, f.lastModified || 0, f.type || ''].join('|'); }
   function addFiles(list) {
+    var now = Date.now();
     Array.prototype.forEach.call(list, function (f) {
       if (f.size > MAX_FILE) {
         alert(T('tooBig').replace('NUM', Math.round(f.size / 1048576)));
         return;
       }
+      var key = fileKey(f);
+      if (recentlyAdded[key] && now - recentlyAdded[key] < 1200) return;
+      recentlyAdded[key] = now;
       var t = FF.targetsFor(f.name);
       var it = { id: ++uid, file: f, targets: t, to: t.length ? (t[0].to) : null, state: 'idle', progress: 0 };
       // sensible default for images: avoid "same format" first
@@ -107,7 +117,12 @@
       ctrl.appendChild(b);
     }
     var x = el('button', 'x', '×'); x.type = 'button'; x.title = T('remove'); x.setAttribute('aria-label', T('remove'));
-    x.onclick = function () { items = items.filter(function (i) { return i !== it; }); renderAll(); };
+    x.onclick = function () {
+      /* A file removed while it is converting stops converting, instead of finishing
+         minutes later into a row that is no longer there. */
+      if (it.state === 'working' && it.job && it.job.cancel) { try { it.job.cancel(); } catch (e) {} }
+      items = items.filter(function (i) { return i !== it; }); renderAll();
+    };
     ctrl.appendChild(x);
     li.appendChild(ctrl);
 
@@ -227,10 +242,13 @@
 
   function run(it) {
     if (!it.to || it.state === 'working') return Promise.resolve();
+    /* A file removed from the list before its turn in a batch must not convert. */
+    if (items.indexOf(it) < 0) return Promise.resolve();
     if (it.url) { URL.revokeObjectURL(it.url); it.url = null; }
     it.state = 'working'; it.progress = 0; it.error = ''; it.errorCode = ''; it.info = /^ocr/.test(it.to) ? (ocrWarm === true ? '' : T('ocrLoading')) : ''; it.job = null; it.cancelled = false; it.perSum = 0; it.perCount = 0; renderAll();
     return FF.convert(it.file, it.to, opts(it)).then(function (r) {
       it.result = r; it.url = URL.createObjectURL(r.blob); it.state = 'done';
+      if (items.indexOf(it) < 0) { URL.revokeObjectURL(it.url); it.url = null; }
     }).catch(function (e) {
       var msg = (e && e.message) || String(e);
       it.errorCode = (e && e.code) || '';
@@ -245,7 +263,7 @@
 
   $('#convertAll').onclick = function () {
     var chain = Promise.resolve();
-    items.slice().forEach(function (it) { if (it.to && it.state !== 'working') chain = chain.then(function () { return run(it); }); });
+    items.slice().forEach(function (it) { if (it.to && it.state !== 'working') chain = chain.then(function () { return items.indexOf(it) < 0 ? null : run(it); }); });
   };
   /* Names must be unique inside the zip. A generated "-1" name can land on a real file's
      name (two a.png plus a-1.png all become a.jpg, a.jpg, a-1.jpg), which used to put two

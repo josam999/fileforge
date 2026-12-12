@@ -57,15 +57,23 @@ const { PDFDocument } = require('pdf-lib');
     await run('unlock-empty-pw', '2 pages', () => T.unlockPdf(protPdf, { password: '' }));
     await run('numbers-protected', '2 pages', () => T.addPageNumbers(protPdf, { position: 'bottom-center', style: 'n', start: 1 }));
     await run('watermark-protected', '2 pages', () => T.addWatermark(protPdf, { text: 'X', opacity: 18, size: 48 }));
+    /* A crop of one page must never drop the rest of the document. The flattened crop
+       used to rebuild the file from only the pages it was given, so cropping page 1 of a
+       two-page file returned a one-page file with page 2 gone. */
+    const cropRect = { x: 0.1, y: 0.2, w: 0.7, h: 0.5 };
+    await run('crop-one', '2 pages', () => T.cropPdf(ar, { rect: cropRect, pages: [1] }));
+    await run('crop-flat-one-keeps-pages', '2 pages', () => T.cropPdfFlatten(ar, { rect: cropRect, pages: [1] }));
+    await run('crop-flat-all', '2 pages', () => T.cropPdfFlatten(ar, { rect: cropRect }));
     return out;
   });
 
   // verify what came back
   const OUT=path0.join(os.tmpdir(),'fileforge-tests','out-tools');fs.mkdirSync(OUT,{recursive:true});
   const { execFileSync } = require('child_process');
+  let failures = 0;
   for (const r of results) {
     let verdict = '';
-    if (!r.ok) { console.log('FAIL', r.label, '|', r.err); continue; }
+    if (!r.ok) { console.log('FAIL', r.label, '|', r.err); failures++; continue; }
     let file = null;
     if (r.b64) {
       file = path0.join(OUT, r.label + '__' + r.name);
@@ -74,8 +82,21 @@ const { PDFDocument } = require('pdf-lib');
     if (r.expect && r.expect.indexOf('pages') > -1 && file && /pdf$/.test(file)) {
       try {
         const doc = await PDFDocument.load(fs.readFileSync(file));
+        const want = parseInt((r.expect.match(/(\d+)\s*pages/) || [])[1], 10);
         verdict = 'pages=' + doc.getPageCount();
-      } catch (e) { verdict = 'PARSE-ERR ' + e.message; }
+        if (want && doc.getPageCount() !== want) { verdict += ' EXPECTED ' + want; failures++; }
+      } catch (e) { verdict = 'PARSE-ERR ' + e.message; failures++; }
+    }
+    /* The flattened crop of one page has to leave every other page exactly as it was,
+       text included, and has to leave no text at all on the page it rebuilt. */
+    if (r.label === 'crop-flat-one-keeps-pages' && file) {
+      const pageText = (f, n) => { try { return execFileSync('pdftotext', ['-f', String(n), '-l', String(n), f, '-']).toString().trim(); } catch (e) { return 'PDFTOTEXT-ERR'; } };
+      const src = pageText('tests/samples/ar-chrome.pdf', 2), got = pageText(file, 2);
+      if (!src) console.log('NOTE  crop-flat-one-keeps-pages: source page 2 has no text to compare');
+      else if (src !== got) { console.log('FAIL  crop-flat-one-keeps-pages: page 2 text changed (' + JSON.stringify(got.slice(0, 40)) + ')'); failures++; }
+      else console.log('OK    crop-flat-one-keeps-pages: page 2 text identical to the source');
+      if (pageText(file, 1)) { console.log('FAIL  crop-flat-one-keeps-pages: the cropped page still has text'); failures++; }
+      else console.log('OK    crop-flat-one-keeps-pages: the cropped page has no text left');
     }
     if (/zip$/.test(file)) {
       try { verdict = 'zip: ' + execFileSync('unzip', ['-l', file]).toString().split('\n').filter(l => /\.pdf/.test(l)).length + ' pdfs'; }
@@ -83,5 +104,7 @@ const { PDFDocument } = require('pdf-lib');
     }
     console.log('OK  ', r.label, '->', r.name, r.size, r.type, r.note || '', r.ms + 'ms', verdict);
   }
+  console.log(failures ? 'FAILURES: ' + failures : 'ALL PASS');
+  process.exitCode = failures ? 1 : 0;
   await b.close();
 })();

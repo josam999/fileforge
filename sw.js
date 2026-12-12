@@ -3,7 +3,7 @@
    - vendor libraries and icons: cache first (pinned versions), refreshed in the background.
    - Only same-origin GET requests without a query string are touched. User files never go through
      the network at all, so there is nothing of the user's to cache. */
-const VERSION = 'ff-2026-12-12-27';
+const VERSION = 'ff-2026-12-12-28';
 const CACHE = 'fileforge-' + VERSION;
 
 const SHELL = [
@@ -15,7 +15,7 @@ const SHELL = [
   './fonts/tajawal-lt-400.woff2', './fonts/tajawal-lt-500.woff2', './fonts/tajawal-lt-700.woff2',
   './fonts/tajawal-400.ttf', './fonts/tajawal-700.ttf',
   './vendor/pdf.min.js', './vendor/pdf.worker.min.js', './vendor/pdf-lib.min.js',
-  './vendor/fflate.min.js', './vendor/marked.min.js',
+  './vendor/fontkit.umd.min.js', './vendor/fflate.min.js', './vendor/marked.min.js',
   './vendor/mammoth.browser.min.js', './vendor/xlsx.core.min.js'
 ];
 
@@ -49,12 +49,22 @@ self.addEventListener('fetch', function (e) {
   if (url.search) return;
 
   if (req.mode === 'navigate') {
+    /* Only the home page is stored under the home page's key. Every navigation used to be
+       written there, so opening Help once left its text in the cache and the app opened
+       to the Help page when there was no signal. */
+    const home = /\/$|\/index\.html$/.test(url.pathname);
     e.respondWith(
       fetch(req).then(function (res) {
-        const copy = res.clone();
-        caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
+        if (res && res.ok && home) {
+          const copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put('./index.html', copy); });
+        }
         return res;
-      }).catch(function () { return caches.match('./index.html'); })
+      }).catch(function () {
+        return caches.match(home ? './index.html' : req).then(function (hit) {
+          return hit || caches.match('./index.html') || Response.error();
+        });
+      })
     );
     return;
   }
