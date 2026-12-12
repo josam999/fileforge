@@ -1991,7 +1991,7 @@
     var maxDim = o.ocrDim || 1800;
     var isPdf = /\.pdf$/i.test(file.name);
     var cancelled = false, worker = null, total = 0, done = 0, started = Date.now(), lastPage = Date.now();
-    var collected = [], confSum = 0, confCount = 0;
+    var collected = [], confSum = 0, confCount = 0, weakPages = 0;
     var settle = {};
     var p = new Promise(function (res, rej) { settle.res = res; settle.rej = rej; });
 
@@ -2016,9 +2016,10 @@
       if (!isPdf) {
         total = 1;
         return ocrCanvasFromImage(file, maxDim).then(function (c) {
-          return withTimeout(w.recognize(c), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
+          return withTimeout(w.recognize(c, {}, { blocks: true }), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
             c.width = 0; c.height = 0;
             if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
+            if (weakNumbers(r.data)) weakPages++;
             return [r.data.text || ''];
           });
         });
@@ -2031,9 +2032,10 @@
           chain = chain.then(function () {
             check();
             return ocrCanvasFromPage(pdf, n, maxDim).then(function (c) {
-              return withTimeout(w.recognize(c), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
+              return withTimeout(w.recognize(c, {}, { blocks: true }), 120000, 'OCR_TIMEOUT', MSG_OCR_TIMEOUT).then(function (r) {
                 c.width = 0; c.height = 0;
                 done = n;
+                if (weakNumbers(r.data)) weakPages++;
                 var t = (r.data.text || '').replace(/\f/g, '\n').trim();
                 collected.push(t);
                 if (r.data && typeof r.data.confidence === 'number') { confSum += r.data.confidence; confCount++; }
@@ -2052,7 +2054,7 @@
     run.then(function (out) {
       if (worker) { try { worker.terminate(); } catch (e) {} worker = null; }
       if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
-      settle.res({ pages: out, partial: false, conf: confCount ? confSum / confCount : null });
+      settle.res({ pages: out, partial: false, weak: weakPages > 0, conf: confCount ? confSum / confCount : null });
     }, function (e) {
       if (worker) { try { worker.terminate(); } catch (x) {} worker = null; }
       if (cancelled) { settle.rej(new Error(MSG_CANCEL)); return; }
@@ -2064,14 +2066,40 @@
       cancel: function () {
         if (cancelled) return;
         stop();
-        if (collected.length) settle.res({ pages: collected, partial: true, conf: confCount ? confSum / confCount : null });
+        if (collected.length) settle.res({ pages: collected, partial: true, weak: weakPages > 0, conf: confCount ? confSum / confCount : null });
         else settle.rej(new Error(MSG_CANCEL));
       }
     };
   }
 
+  /* A page can average a high confidence while one number on it was misread, and a wrong
+     number is the failure nobody notices. An Arabic invoice in the tests read 4471 in
+     Arabic-Indic digits as "EEV)" with the page at 85% and that one word at 48%. Numbers are
+     where a quiet mistake costs the most, so a low-confidence word that contains a digit is
+     worth saying out loud; a word with no digit can be misspelled without changing what the
+     file means. */
+  var OCR_WORD_FLOOR = 50;
+  function weakNumbers(data) {
+    var weak = false;
+    function check(w) {
+      if (weak || !w || w.text === undefined || w.confidence === undefined) return;
+      var t = String(w.text).trim();
+      if (t.length < 2) return;
+      if (!/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(t)) return;
+      if (w.confidence < OCR_WORD_FLOOR) weak = true;
+    }
+    function walk(node) {
+      if (!node || weak) return;
+      if (node.words) { node.words.forEach(check); return; }
+      ['blocks', 'paragraphs', 'lines', 'symbols'].forEach(function (k) { (node[k] || []).forEach(walk); });
+    }
+    walk(data);
+    if (data && data.words) data.words.forEach(check);
+    return weak;
+  }
   function ocrNote(r) {
     if (r.partial) return 'ocr-partial';
+    if (r.weak) return 'ocr-numbers';
     if (r.conf !== null && r.conf !== undefined && r.conf < 50) return 'ocr-low';
     return '';
   }

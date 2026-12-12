@@ -136,7 +136,7 @@
           if (nt.length > 1) { var n2 = el('div', 'note', nt.slice(1).join(' / ')); n2.setAttribute('dir', 'ltr'); n2.setAttribute('lang', 'en'); r.appendChild(n2); }
         }
         if (it.result.note) {
-          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : null;
+          var key = it.result.note === 'pdf-raster' ? 'n_pdf_raster' : it.result.note === 'svg-embed' ? 'n_svg_embed' : it.result.note === 'ocr-partial' ? 'n_ocr_partial' : it.result.note === 'ocr-low' ? 'n_ocr_low' : it.result.note === 'ocr-numbers' ? 'n_ocr_numbers' : null;
           if (key) r.appendChild(el('span', 'note', T(key)));
         }
         var sameFmt = FF.norm(FF.ext(it.file.name)) === it.to && /^(png|jpg|webp|bmp|svg)$/.test(it.to);
