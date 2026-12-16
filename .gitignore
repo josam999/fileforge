@@ -4,3 +4,5 @@ out-*/
 out-tools/
 node_modules/
 package-lock.json
+android/build/
+*.apk.idsig
